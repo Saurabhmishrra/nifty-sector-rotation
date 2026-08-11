@@ -37,7 +37,9 @@ SECTORS = {
 RRG_WINDOWS = {"short": 10, "medium": 21, "long": 63}   # trading days
 RANK_WINDOW = "medium"                                   # window used for ranking/quadrant
 
-HISTORY_PERIOD = "2y"        # yfinance period for a full fetch
+# 10y spans several regimes, so walk-forward validation isn't fitted to one.
+# All index symbols carry full daily history back to 2016 (checked 2026-08-11).
+HISTORY_PERIOD = "10y"       # yfinance period for a full fetch
 CMF_PERIOD = 20
 DELIVERY_SHORT = 5           # sessions in the short delivery average
 DELIVERY_LONG = 20           # sessions in the long delivery average
