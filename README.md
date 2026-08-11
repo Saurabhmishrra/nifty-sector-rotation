@@ -45,7 +45,10 @@ reuse the cache under `data/`.
   percentile ranks within the sector, after a ₹5 crore ADTV liquidity filter.
 - Delivery % comes from NSE's daily `sec_bhavdata_full` file, cached under
   `data/bhav/`; market holidays are recorded with `.missing` markers so they
-  are not refetched.
+  are not refetched. Rows are keyed by the `DATE1` inside each payload rather
+  than by the filename — NSE occasionally serves a previous session at a
+  given date's URL (seen live: the 26-Jun-2026 URL returned 25-Jun data),
+  and trusting the filename would double-count that session under a wrong date.
 - All rolling windows are trailing-only. The engine's truncation-invariance
   test is the no-look-ahead proof: the value at bar *t* is identical whether
   or not later bars exist.

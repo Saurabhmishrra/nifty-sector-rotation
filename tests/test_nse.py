@@ -70,7 +70,22 @@ def test_delivery_panel_parses_eq_only():
                                today=pd.Timestamp("2026-08-11"))
     assert set(panel.columns) == {"20MICRONS", "RELIANCE"}
     assert panel.iloc[-1]["RELIANCE"] == pytest.approx(50.0)
-    assert len(panel) == 3
+
+
+def test_delivery_panel_indexes_by_the_date_inside_the_file():
+    """NSE sometimes serves a stale session at a given date's URL.
+
+    Seen live: sec_bhavdata_full_26062026.csv contained 25-Jun-2026 data.
+    Trusting the filename would file that session under the wrong date and
+    double-count it, so rows are keyed by the DATE1 inside the payload.
+    """
+    def fake_get(url):
+        return BHAV_CSV          # always reports 10-Aug-2026
+
+    panel = nse.delivery_panel(days=3, getter=fake_get,
+                               today=pd.Timestamp("2026-08-11"))
+    assert list(panel.index) == [pd.Timestamp("2026-08-10")]
+    assert panel.loc[pd.Timestamp("2026-08-10"), "RELIANCE"] == pytest.approx(50.0)
 
 
 def test_delivery_panel_holiday_marker():

@@ -46,13 +46,20 @@ def yahoo_symbol(nse_symbol: str) -> str:
     return f"{nse_symbol}.NS"
 
 
-def _parse_bhav(content: bytes) -> pd.Series:
+def _parse_bhav(content: bytes) -> tuple[pd.Timestamp, pd.Series]:
+    """Return (session date from the payload, delivery % by symbol).
+
+    The date comes from DATE1 rather than the filename: NSE occasionally
+    serves a previous session's file at a given date's URL.
+    """
     df = pd.read_csv(io.BytesIO(content), skipinitialspace=True)
     df.columns = [c.strip() for c in df.columns]
+    date = pd.to_datetime(df["DATE1"].astype(str).str.strip().iloc[0],
+                          format="%d-%b-%Y")
     df = df[df["SERIES"].astype(str).str.strip() == "EQ"]
     sym = df["SYMBOL"].astype(str).str.strip()
     deliv = pd.to_numeric(df["DELIV_PER"], errors="coerce")
-    return pd.Series(deliv.values, index=sym.values)
+    return date, pd.Series(deliv.values, index=sym.values)
 
 
 def delivery_panel(*, days: int | None = None, refresh_today: bool = False,
@@ -77,7 +84,9 @@ def delivery_panel(*, days: int | None = None, refresh_today: bool = False,
                 continue
             finally:
                 time.sleep(FETCH_SLEEP)
-        rows[date] = _parse_bhav(path.read_bytes())
+        session, deliv = _parse_bhav(path.read_bytes())
+        rows[session] = deliv          # keyed by the real session, so a
+                                       # re-served stale file collapses
     if not rows:
         return pd.DataFrame()
     return pd.DataFrame(rows).T.sort_index()
