@@ -107,6 +107,10 @@ with a one-line rationale (RS rank + momentum + delivery confirmation) per pick.
    mirroring the user's `rs_lab` / `pivot_screener` conventions: top-level
    `config/`, `data_layer/`, `engine/`, `tests/`, `scripts/`, venv, pytest.
    Python 3.11 (`/opt/homebrew/bin/python3.11`).
+   *Relocated 2026-08-11 to `~/Documents/Nifty Sector rotation`. The venv was
+   rebuilt at the new path — venv console scripts hardcode absolute paths and
+   do not survive a move. Nothing in the code depends on the location: all
+   paths derive from `PROJECT_ROOT` in `config/defaults.py`.*
 2. **RRG normalization** (JdK's exact formula is proprietary; this is the
    standard open recreation, trailing-only so no look-ahead):
    - `rs = 100 * asset_close / benchmark_close` (inner-joined dates)
