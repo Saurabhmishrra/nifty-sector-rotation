@@ -47,7 +47,8 @@ def rrg_figure(snap: pd.DataFrame, window: str) -> go.Figure:
     fig.add_hline(y=100, line_dash="dot")
     fig.add_vline(x=100, line_dash="dot")
     fig.update_layout(xaxis_title="RS-Ratio", yaxis_title="RS-Momentum",
-                      height=600, showlegend=False)
+                      height=600, showlegend=False,
+                      margin=dict(t=10, b=40, l=60, r=20))
     return fig
 
 
