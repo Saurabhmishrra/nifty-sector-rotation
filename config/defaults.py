@@ -10,8 +10,11 @@ CONSTITUENTS_DIR = DATA_DIR / "constituents"
 BENCHMARK_SYMBOL = "^CRSLDX"          # Nifty 500 on Yahoo
 
 # sector key -> (yahoo_symbol, nse_constituents_slug)
-# Yahoo symbols for the newer indices are provisional until scripts/smoke_live.py
-# verifies them (Task 8); the data layer warns-and-drops symbols with no data.
+# Verified live 2026-08-11 via scripts/smoke_live.py. HEALTHCARE, OIL_GAS and
+# CONSUMER_DUR resolve on Yahoo but are quote-only (one row of history, no
+# daily series at any period/start), so sector_scan drops them with a warning
+# until a Kite/NSE historical source lands. Their constituent lists are fine —
+# `drill` on them still fails the history guard, by design.
 SECTORS = {
     "AUTO":         ("^CNXAUTO", "ind_niftyautolist"),
     "BANK":         ("^NSEBANK", "ind_niftybanklist"),

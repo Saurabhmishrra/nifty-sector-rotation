@@ -9,6 +9,12 @@ from data_layer import nse, yahoo
 from engine import moneyflow, rrg, scorer
 
 
+def _min_history() -> int:
+    """Bars needed before the longest window's momentum has a value."""
+    longest = max(defaults.RRG_WINDOWS.values())
+    return 2 * longest + longest // 2
+
+
 def sector_scan(*, refresh: bool = False,
                 panel_fn=yahoo.close_panel) -> pd.DataFrame:
     sector_syms = {name: ysym for name, (ysym, _) in defaults.SECTORS.items()}
@@ -17,7 +23,15 @@ def sector_scan(*, refresh: bool = False,
     if defaults.BENCHMARK_SYMBOL not in panel.columns:
         raise RuntimeError("benchmark data unavailable")
     bench = panel[defaults.BENCHMARK_SYMBOL].dropna()
-    present = {name: s for name, s in sector_syms.items() if s in panel.columns}
+    present = {}
+    for name, sym in sector_syms.items():
+        if sym not in panel.columns:
+            continue
+        # Yahoo serves some newer indices as quote-only (one row of history).
+        if panel[sym].count() < _min_history():
+            print(f"warning: {name} ({sym}) has too little history, dropping")
+            continue
+        present[name] = sym
     closes = panel[list(present.values())].copy()
     closes.columns = list(present.keys())
     snap = rrg.rrg_snapshot(closes, bench, defaults.RRG_WINDOWS)
@@ -38,6 +52,9 @@ def sector_drill(sector: str, *, top: int = 10, refresh: bool = False,
                            refresh=refresh)
     sector_close = index_panel[sector_sym].dropna()
     bench_close = index_panel[defaults.BENCHMARK_SYMBOL].dropna()
+    if len(sector_close) < _min_history():
+        print(f"warning: {sector} ({sector_sym}) has too little history to drill")
+        return pd.DataFrame()
 
     deliv = delivery_fn(refresh_today=refresh) if include_delivery else pd.DataFrame()
 

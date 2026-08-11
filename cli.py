@@ -34,14 +34,26 @@ def render_scan(snap: pd.DataFrame) -> Table:
 def render_drill(sector: str, scored: pd.DataFrame) -> Table:
     t = Table(title=f"{sector}: top stocks by composite score")
     for col in ("Stock", "Score", "RS vs sector", "Mom vs sector",
-                "RS vs mkt", "CMF", "Flag", "Rationale"):
+                "RS vs mkt", "CMF", "Deliv", "Flag"):
         t.add_column(col)
     for sym, row in scored.iterrows():
+        style = {"CONFIRMED": "green", "PARTIAL": "yellow",
+                 "WEAK": "red"}.get(row["flag"], "")
         t.add_row(sym, _fmt(row["composite"], ".3f"),
                   _fmt(row["ratio_vs_sector"]), _fmt(row["mom_vs_sector"]),
                   _fmt(row["ratio_vs_market"]), _fmt(row["cmf"]),
-                  row["flag"], row["rationale"])
+                  _fmt(row["deliv_trend"], "+.1f"), row["flag"], style=style)
     return t
+
+
+def print_drill(console: Console, sector: str, scored: pd.DataFrame) -> None:
+    if scored.empty:
+        console.print(f"[dim]{sector}: nothing to rank "
+                      f"(no history, or no constituent cleared the filters).[/dim]")
+        return
+    console.print(render_drill(sector, scored))
+    for sym, row in scored.iterrows():
+        console.print(f"  [bold]{sym}[/bold] — {row['rationale']}")
 
 
 def main(argv=None):
@@ -74,12 +86,12 @@ def main(argv=None):
                 scored = pipeline.sector_drill(
                     sector, refresh=args.refresh,
                     include_delivery=not args.no_delivery)
-                console.print(render_drill(sector, scored))
+                print_drill(console, sector, scored)
     else:
         scored = pipeline.sector_drill(
             args.sector, top=args.top, refresh=args.refresh,
             include_delivery=not args.no_delivery)
-        console.print(render_drill(args.sector, scored))
+        print_drill(console, args.sector, scored)
 
 
 if __name__ == "__main__":

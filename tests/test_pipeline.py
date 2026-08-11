@@ -35,6 +35,42 @@ def test_sector_scan_ranks_and_labels():
     assert snap.loc["METAL", "direction"] == "decelerating"
 
 
+def test_sector_scan_drops_indices_with_too_little_history(capsys):
+    panel = _sector_panel()
+    stub_sym = defaults.SECTORS["HEALTHCARE"][0]
+    stub = pd.Series(np.nan, index=panel.index)
+    stub.iloc[-1] = 100.0                    # Yahoo quote-only index: 1 row
+    panel = panel.assign(**{stub_sym: stub})
+
+    def fake_panel(symbols, *, refresh=False):
+        return panel[[s for s in symbols if s in panel.columns]]
+
+    snap = pipeline.sector_scan(panel_fn=fake_panel)
+    assert "HEALTHCARE" not in snap.index
+    assert list(snap.index) == ["IT", "METAL"]
+    assert "HEALTHCARE" in capsys.readouterr().out
+
+
+def test_sector_drill_short_sector_history_returns_empty(capsys):
+    n = 300
+    idx = _dates(n)
+    sector_sym = defaults.SECTORS["HEALTHCARE"][0]
+    sector = pd.Series(np.nan, index=idx)
+    sector.iloc[-1] = 100.0
+    bench = pd.Series(100.0, index=idx)
+
+    out = pipeline.sector_drill(
+        "HEALTHCARE", include_delivery=False,
+        panel_fn=lambda s, refresh=False: pd.DataFrame(
+            {sector_sym: sector, defaults.BENCHMARK_SYMBOL: bench}),
+        ohlc_fn=lambda sym, refresh=False: (_ for _ in ()).throw(AssertionError("no fetch")),
+        constituents_fn=lambda sec, refresh=False: ["AAA"],
+        delivery_fn=lambda **k: pd.DataFrame(),
+    )
+    assert out.empty
+    assert "HEALTHCARE" in capsys.readouterr().out
+
+
 def _stock_ohlc(closes, volume=1_000_000):
     df = pd.DataFrame({
         "open": closes, "high": closes * 1.01, "low": closes * 0.99,
