@@ -1,0 +1,113 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+import pipeline
+from config import defaults
+
+
+def _dates(n):
+    return pd.bdate_range("2024-01-02", periods=n)
+
+
+def _sector_panel(n=300):
+    t = np.arange(n, dtype=float)
+    bench = 100.0 * (1.001 ** t)
+    data = {defaults.BENCHMARK_SYMBOL: bench}
+    lead_sym = defaults.SECTORS["IT"][0]
+    lag_sym = defaults.SECTORS["METAL"][0]
+    data[lead_sym] = bench * (1 + 0.0001 * t**2)
+    data[lag_sym] = bench * (1 - 0.0001 * t**2)
+    return pd.DataFrame(data, index=_dates(n))
+
+
+def test_sector_scan_ranks_and_labels():
+    panel = _sector_panel()
+
+    def fake_panel(symbols, *, refresh=False):
+        return panel[[s for s in symbols if s in panel.columns]]
+
+    snap = pipeline.sector_scan(panel_fn=fake_panel)
+    assert list(snap.index) == ["IT", "METAL"]
+    assert snap.loc["IT", "quadrant_medium"] == "Leading"
+    assert snap.loc["IT", "direction"] == "accelerating"
+    assert snap.loc["METAL", "quadrant_medium"] == "Lagging"
+    assert snap.loc["METAL", "direction"] == "decelerating"
+
+
+def _stock_ohlc(closes, volume=1_000_000):
+    df = pd.DataFrame({
+        "open": closes, "high": closes * 1.01, "low": closes * 0.99,
+        "close": closes, "volume": float(volume),
+    })
+    df.index = _dates(len(df))
+    return df
+
+
+def test_sector_drill_orders_and_filters():
+    n = 300
+    t = np.arange(n, dtype=float)
+    sector = pd.Series(100.0 * (1.001 ** t), index=_dates(n))
+    bench = pd.Series(100.0 * (1.0008 ** t), index=_dates(n))
+    sector_sym = defaults.SECTORS["IT"][0]
+
+    stocks = {
+        "WINNER": sector * (1 + 0.0001 * t**2),
+        "INLINE": sector * 1.0,
+        "LOSER": sector * (1 - 0.0001 * t**2),
+        "ILLIQ": sector * (1 + 0.00005 * t**2),
+    }
+
+    def fake_constituents(sec, *, refresh=False):
+        assert sec == "IT"
+        return list(stocks)
+
+    def fake_ohlc(symbol, *, refresh=False):
+        base = symbol.removesuffix(".NS")
+        vol = 10 if base == "ILLIQ" else 1_000_000
+        return _stock_ohlc(stocks[base], volume=vol)
+
+    def fake_panel(symbols, *, refresh=False):
+        return pd.DataFrame({sector_sym: sector,
+                             defaults.BENCHMARK_SYMBOL: bench})
+
+    deliv = pd.DataFrame(
+        {"WINNER": 30.0, "INLINE": 30.0, "LOSER": 30.0},
+        index=_dates(25),
+    )
+    deliv.loc[deliv.index[-5]:, "WINNER"] = 45.0
+
+    def fake_delivery(**kwargs):
+        return deliv
+
+    out = pipeline.sector_drill(
+        "IT", top=10,
+        panel_fn=fake_panel, ohlc_fn=fake_ohlc,
+        constituents_fn=fake_constituents, delivery_fn=fake_delivery,
+    )
+    assert "ILLIQ" not in out.index          # liquidity floor
+    assert out.index[0] == "WINNER"
+    assert out.loc["WINNER", "ratio_vs_market"] > 100
+    assert {"composite", "flag", "rationale"} <= set(out.columns)
+    assert len(out) <= 10
+
+
+def test_sector_drill_without_delivery():
+    n = 300
+    t = np.arange(n, dtype=float)
+    sector = pd.Series(100.0 * (1.001 ** t), index=_dates(n))
+    bench = pd.Series(100.0 * (1.0008 ** t), index=_dates(n))
+    sector_sym = defaults.SECTORS["IT"][0]
+    stocks = {"AAA": sector * (1 + 0.0001 * t**2),
+              "BBB": sector * (1 - 0.0001 * t**2)}
+
+    out = pipeline.sector_drill(
+        "IT", include_delivery=False,
+        panel_fn=lambda s, refresh=False: pd.DataFrame(
+            {sector_sym: sector, defaults.BENCHMARK_SYMBOL: bench}),
+        ohlc_fn=lambda sym, refresh=False: _stock_ohlc(stocks[sym.removesuffix(".NS")]),
+        constituents_fn=lambda sec, refresh=False: list(stocks),
+        delivery_fn=lambda **k: (_ for _ in ()).throw(AssertionError("must not fetch")),
+    )
+    assert (out["flag"] == "N/A").all()
+    assert out.index[0] == "AAA"
