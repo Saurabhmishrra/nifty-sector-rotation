@@ -3,51 +3,132 @@ from __future__ import annotations
 
 import io
 import time
+from pathlib import Path
 
 import pandas as pd
 
 from config.defaults import (BHAV_DIR, CONSTITUENTS_DIR,
+                             CONSTITUENTS_HISTORY_DIR,
                              CONSTITUENTS_MAX_AGE_DAYS,
-                             DELIVERY_LOOKBACK_DAYS, FETCH_SLEEP,
-                             HTTP_HEADERS, NSE_BHAV_URL, NSE_INDEX_URL,
-                             REQUEST_TIMEOUT, SECTORS)
+                             DELIVERY_LOOKBACK_DAYS, DELIVERY_RETRY_BDAYS,
+                             EQUITY_LOOKBACK_BDAYS, FETCH_SLEEP, HTTP_HEADERS, INDEX_CLOSE_DIR,
+                             INDEX_FETCH_SLEEP, INDEX_LOOKBACK_BDAYS,
+                             INDEX_NAMES_BY_SYMBOL, MISSING_MARKER_TTL_HOURS,
+                             NSE_BHAV_URL, NSE_FETCH_RETRIES,
+                             NSE_INDEX_CLOSE_URL, NSE_INDEX_URL,
+                             NSE_RETRY_SLEEP, REQUEST_TIMEOUT, SECTORS)
 
 
 class NotFound(Exception):
     """NSE returned 404 (usually a market holiday)."""
 
 
+class NoConstituentSnapshot(Exception):
+    """No point-in-time constituent snapshot exists on or before a date."""
+
+
 def http_get(url: str) -> bytes:
     import requests
 
-    resp = requests.get(url, headers=HTTP_HEADERS, timeout=REQUEST_TIMEOUT)
-    if resp.status_code == 404:
-        raise NotFound(url)
-    resp.raise_for_status()
-    return resp.content
+    last_error = None
+    for attempt in range(NSE_FETCH_RETRIES):
+        try:
+            resp = requests.get(url, headers=HTTP_HEADERS, timeout=REQUEST_TIMEOUT)
+            if resp.status_code == 404:
+                raise NotFound(url)
+            resp.raise_for_status()
+            return resp.content
+        except NotFound:
+            raise
+        except requests.RequestException as exc:
+            last_error = exc
+            if attempt + 1 < NSE_FETCH_RETRIES:
+                time.sleep(NSE_RETRY_SLEEP * (attempt + 1))
+    raise last_error
+
+
+def _atomic_write(path: Path, content: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_bytes(content)
+    tmp.replace(path)
+
+
+def _constituents_from_bytes(content: bytes) -> list[str]:
+    df = pd.read_csv(io.BytesIO(content))
+    if "Symbol" not in df.columns:
+        raise ValueError("constituent CSV has no Symbol column")
+    return df["Symbol"].astype(str).str.strip().drop_duplicates().tolist()
+
+
+def _snapshot_path(slug: str, date: pd.Timestamp) -> Path:
+    return CONSTITUENTS_HISTORY_DIR / slug / f"{date:%Y-%m-%d}.csv"
 
 
 def sector_constituents(sector: str, *, refresh: bool = False,
-                        getter=http_get) -> list[str]:
+                        getter=http_get, today=None) -> list[str]:
     slug = SECTORS[sector][1]
     path = CONSTITUENTS_DIR / f"{slug}.csv"
     stale = (not path.exists()
              or time.time() - path.stat().st_mtime > CONSTITUENTS_MAX_AGE_DAYS * 86400)
     if refresh or stale:
         content = getter(NSE_INDEX_URL.format(slug=slug))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
+        _constituents_from_bytes(content)  # validate before replacing the cache
+        _atomic_write(path, content)
         time.sleep(FETCH_SLEEP)
-    df = pd.read_csv(path)
-    return df["Symbol"].astype(str).str.strip().tolist()
+    else:
+        content = path.read_bytes()
+    capture_date = (pd.Timestamp(today) if today is not None
+                    else pd.Timestamp.today()).normalize()
+    snap = _snapshot_path(slug, capture_date)
+    if not snap.exists():
+        _atomic_write(snap, content)
+    return _constituents_from_bytes(content)
+
+
+def sector_constituents_asof(sector: str, as_of) -> list[str]:
+    """Return the newest immutable membership snapshot available by ``as_of``.
+
+    This deliberately refuses to substitute today's membership for historical
+    dates; doing so would introduce constituent look-ahead/survivorship bias.
+    """
+    slug = SECTORS[sector][1]
+    cutoff = pd.Timestamp(as_of).normalize()
+    folder = CONSTITUENTS_HISTORY_DIR / slug
+    candidates = []
+    if folder.exists():
+        for path in folder.glob("*.csv"):
+            try:
+                date = pd.Timestamp(path.stem)
+            except ValueError:
+                continue
+            if date <= cutoff:
+                candidates.append((date, path))
+    if not candidates:
+        raise NoConstituentSnapshot(f"{sector}: no constituent snapshot on or before {cutoff.date()}")
+    _, path = max(candidates, key=lambda item: item[0])
+    return _constituents_from_bytes(path.read_bytes())
+
+
+def constituent_snapshot_dates(sector: str) -> list[pd.Timestamp]:
+    slug = SECTORS[sector][1]
+    folder = CONSTITUENTS_HISTORY_DIR / slug
+    dates = []
+    if folder.exists():
+        for path in folder.glob("*.csv"):
+            try:
+                dates.append(pd.Timestamp(path.stem))
+            except ValueError:
+                continue
+    return sorted(dates)
 
 
 def yahoo_symbol(nse_symbol: str) -> str:
     return f"{nse_symbol}.NS"
 
 
-def _parse_bhav(content: bytes) -> tuple[pd.Timestamp, pd.Series]:
-    """Return (session date from the payload, delivery % by symbol).
+def _parse_bhav_frame(content: bytes) -> tuple[pd.Timestamp, pd.DataFrame]:
+    """Return the real session and EQ OHLCV/delivery rows from a bhavcopy.
 
     The date comes from DATE1 rather than the filename: NSE occasionally
     serves a previous session's file at a given date's URL.
@@ -57,9 +138,28 @@ def _parse_bhav(content: bytes) -> tuple[pd.Timestamp, pd.Series]:
     date = pd.to_datetime(df["DATE1"].astype(str).str.strip().iloc[0],
                           format="%d-%b-%Y")
     df = df[df["SERIES"].astype(str).str.strip() == "EQ"]
-    sym = df["SYMBOL"].astype(str).str.strip()
-    deliv = pd.to_numeric(df["DELIV_PER"], errors="coerce")
-    return date, pd.Series(deliv.values, index=sym.values)
+    df.index = df["SYMBOL"].astype(str).str.strip()
+    out = df.rename(columns={
+        "PREV_CLOSE": "prev_close", "OPEN_PRICE": "open",
+        "HIGH_PRICE": "high", "LOW_PRICE": "low", "CLOSE_PRICE": "close",
+        "TTL_TRD_QNTY": "volume", "DELIV_PER": "delivery_pct",
+    })[["prev_close", "open", "high", "low", "close", "volume", "delivery_pct"]]
+    return date, out.apply(pd.to_numeric, errors="coerce")
+
+
+def _parse_bhav(content: bytes) -> tuple[pd.Timestamp, pd.Series]:
+    date, frame = _parse_bhav_frame(content)
+    return date, frame["delivery_pct"]
+
+
+def _marker_expired(marker: Path) -> bool:
+    age = time.time() - marker.stat().st_mtime
+    return age >= MISSING_MARKER_TTL_HOURS * 3600
+
+
+def _retry_recent(date: pd.Timestamp, dates: pd.DatetimeIndex,
+                  refresh: bool) -> bool:
+    return refresh and date in dates[-DELIVERY_RETRY_BDAYS:]
 
 
 def delivery_panel(*, days: int | None = None, refresh_today: bool = False,
@@ -73,20 +173,176 @@ def delivery_panel(*, days: int | None = None, refresh_today: bool = False,
         name = f"sec_bhavdata_full_{date.strftime('%d%m%Y')}.csv"
         path = BHAV_DIR / name
         marker = BHAV_DIR / f"{name}.missing"
-        if marker.exists() and not (refresh_today and date == dates[-1]):
+        retry_recent = _retry_recent(date, dates, refresh_today)
+        marker_expired = marker.exists() and _marker_expired(marker)
+        if marker.exists() and not retry_recent and not marker_expired:
             continue
-        if not path.exists() or (refresh_today and date == dates[-1]):
+        need_fetch = not path.exists() or (refresh_today and date == dates[-1])
+        if path.exists() and not need_fetch:
+            session, deliv = _parse_bhav(path.read_bytes())
+            if session != date:
+                need_fetch = retry_recent or marker_expired
+                if not need_fetch:
+                    continue
+            elif marker.exists():
+                marker.unlink()
+        if need_fetch:
             try:
                 content = getter(NSE_BHAV_URL.format(ddmmyyyy=date.strftime("%d%m%Y")))
-                path.write_bytes(content)
+                session, deliv = _parse_bhav(content)
+                if session != date:
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.touch()
+                    continue
+                _atomic_write(path, content)
+                marker.unlink(missing_ok=True)
             except NotFound:
+                marker.parent.mkdir(parents=True, exist_ok=True)
                 marker.touch()
                 continue
             finally:
                 time.sleep(FETCH_SLEEP)
-        session, deliv = _parse_bhav(path.read_bytes())
-        rows[session] = deliv          # keyed by the real session, so a
-                                       # re-served stale file collapses
+        rows[session] = deliv
     if not rows:
         return pd.DataFrame()
     return pd.DataFrame(rows).T.sort_index()
+
+
+def _split_adjust_from_prev_close(frame: pd.DataFrame) -> pd.DataFrame:
+    """Link obvious split/bonus discontinuities using NSE's adjusted prev close."""
+    out = frame.sort_index().copy()
+    out["raw_close"] = out["close"]
+    link = out["raw_close"].shift(1) / out["prev_close"]
+    events = link.where((link >= 1.5) | (link <= (2.0 / 3.0)), 1.0).fillna(1.0)
+    factor = events.shift(-1, fill_value=1.0).iloc[::-1].cumprod().iloc[::-1]
+    for column in ("open", "high", "low", "close"):
+        out[column] = out[column] / factor
+    return out
+
+
+def equity_ohlc_panel(symbols: list[str], *, days: int | None = None,
+                      refresh_today: bool = False, getter=http_get,
+                      today=None) -> dict[str, pd.DataFrame]:
+    """Load constituent OHLCV from the official all-security bhavcopy cache."""
+    days = days or EQUITY_LOOKBACK_BDAYS
+    end = pd.Timestamp(today) if today is not None else pd.Timestamp.today()
+    # Reuse the delivery downloader/validation path; the underlying CSV carries
+    # OHLCV and delivery for every EQ security.
+    delivery_panel(days=days, refresh_today=refresh_today,
+                   getter=getter, today=end)
+    requested = list(pd.bdate_range(end=end.normalize(), periods=days))
+    cached = []
+    for path in BHAV_DIR.glob("sec_bhavdata_full_????????.csv"):
+        stamp = path.stem.rsplit("_", 1)[-1]
+        try:
+            date = pd.to_datetime(stamp, format="%d%m%Y")
+        except ValueError:
+            continue
+        if date <= end.normalize():
+            cached.append(date)
+    dates = sorted(set(requested + cached))
+    rows: dict[str, dict[pd.Timestamp, pd.Series]] = {s: {} for s in symbols}
+    for date in dates:
+        path = BHAV_DIR / f"sec_bhavdata_full_{date:%d%m%Y}.csv"
+        if not path.exists():
+            continue
+        session, frame = _parse_bhav_frame(path.read_bytes())
+        if session != date:
+            continue
+        for symbol in symbols:
+            if symbol in frame.index:
+                rows[symbol][session] = frame.loc[symbol]
+    frames = {}
+    for symbol, values in rows.items():
+        frame = pd.DataFrame.from_dict(values, orient="index").sort_index()
+        frames[symbol] = (_split_adjust_from_prev_close(frame)
+                          if not frame.empty else frame)
+    return frames
+
+
+def _parse_index_close(content: bytes) -> tuple[pd.Timestamp, pd.DataFrame]:
+    df = pd.read_csv(io.BytesIO(content), skipinitialspace=True)
+    df.columns = [c.strip() for c in df.columns]
+    required = {"Index Name", "Index Date", "Open Index Value",
+                "High Index Value", "Low Index Value", "Closing Index Value"}
+    if not required <= set(df.columns):
+        raise ValueError("index-close CSV is missing required columns")
+    sessions = pd.to_datetime(df["Index Date"], dayfirst=True, errors="raise").dt.normalize()
+    if sessions.nunique() != 1:
+        raise ValueError("index-close CSV contains multiple session dates")
+    session = sessions.iloc[0]
+    out = df.set_index(df["Index Name"].astype(str).str.strip())
+    out = out.rename(columns={
+        "Open Index Value": "open", "High Index Value": "high",
+        "Low Index Value": "low", "Closing Index Value": "close",
+    })[["open", "high", "low", "close"]]
+    return session, out.apply(pd.to_numeric, errors="coerce")
+
+
+def index_ohlc_panel(symbols: list[str], *, days: int | None = None,
+                     refresh: bool = False, getter=http_get,
+                     today=None) -> dict[str, pd.DataFrame]:
+    """Load official price-index OHLC for several symbols in one archive pass."""
+    unknown = [s for s in symbols if s not in INDEX_NAMES_BY_SYMBOL]
+    if unknown:
+        raise KeyError(f"no official NSE index name for: {unknown}")
+    days = days or INDEX_LOOKBACK_BDAYS
+    end = pd.Timestamp(today) if today is not None else pd.Timestamp.today()
+    INDEX_CLOSE_DIR.mkdir(parents=True, exist_ok=True)
+    requested = list(pd.bdate_range(end=end.normalize(), periods=days))
+    # Keep using immutable older files accumulated by daily runs instead of
+    # silently truncating validation history to the latest lookback window.
+    cached = []
+    for path in INDEX_CLOSE_DIR.glob("ind_close_all_????????.csv"):
+        stamp = path.stem.rsplit("_", 1)[-1]
+        try:
+            date = pd.to_datetime(stamp, format="%d%m%Y")
+        except ValueError:
+            continue
+        if date <= end.normalize():
+            cached.append(date)
+    dates = pd.DatetimeIndex(sorted(set(requested + cached)))
+    rows: dict[str, dict[pd.Timestamp, pd.Series]] = {s: {} for s in symbols}
+    for date in dates:
+        name = f"ind_close_all_{date:%d%m%Y}.csv"
+        path = INDEX_CLOSE_DIR / name
+        marker = INDEX_CLOSE_DIR / f"{name}.missing"
+        retry_recent = _retry_recent(date, dates, refresh)
+        marker_expired = marker.exists() and _marker_expired(marker)
+        if marker.exists() and not retry_recent and not marker_expired:
+            continue
+        need_fetch = not path.exists() or (refresh and date == dates[-1])
+        if path.exists() and not need_fetch:
+            session, frame = _parse_index_close(path.read_bytes())
+            if session != date:
+                need_fetch = retry_recent or marker_expired
+                if not need_fetch:
+                    continue
+            elif marker.exists():
+                marker.unlink()
+        if need_fetch:
+            try:
+                content = getter(NSE_INDEX_CLOSE_URL.format(ddmmyyyy=f"{date:%d%m%Y}"))
+                session, frame = _parse_index_close(content)
+                if session != date:
+                    marker.touch()
+                    continue
+                _atomic_write(path, content)
+                marker.unlink(missing_ok=True)
+            except NotFound:
+                marker.touch()
+                continue
+            finally:
+                time.sleep(INDEX_FETCH_SLEEP)
+        for symbol in symbols:
+            index_name = INDEX_NAMES_BY_SYMBOL[symbol]
+            if index_name in frame.index:
+                rows[symbol][session] = frame.loc[index_name]
+    return {symbol: pd.DataFrame.from_dict(values, orient="index").sort_index()
+            for symbol, values in rows.items()}
+
+
+def index_close_panel(symbols: list[str], **kwargs) -> pd.DataFrame:
+    frames = index_ohlc_panel(symbols, **kwargs)
+    return pd.DataFrame({symbol: frame["close"] for symbol, frame in frames.items()
+                         if not frame.empty})

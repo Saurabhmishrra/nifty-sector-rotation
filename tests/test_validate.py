@@ -3,6 +3,7 @@ import sys
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from config.defaults import PROJECT_ROOT
 
@@ -36,7 +37,8 @@ def test_walk_forward_produces_finite_excess():
     assert not results.empty
     assert np.isfinite(results["excess"].to_numpy()).all()
     assert (results["basket"] > results["benchmark"]).all()   # LEAD outruns bench
-    assert skipped["no_priced_forward"] == 0
+    assert skipped["incomplete_forward"] == 0
+    assert (results["entry_date"] > results["date"]).all()
 
 
 def test_unpriced_sector_is_skipped_not_averaged_as_nan():
@@ -49,7 +51,7 @@ def test_unpriced_sector_is_skipped_not_averaged_as_nan():
     closes.loc[closes.index[300:], "LEAD"] = np.nan
     results, skipped = validate.walk_forward(closes, bench, "medium", 21, 21)
     assert np.isfinite(results["excess"].to_numpy()).all()
-    assert skipped["no_priced_forward"] >= 1
+    assert skipped["incomplete_forward"] + skipped["no_priced_entry"] >= 1
     # every counted rebalance really held at least one priced sector
     assert (results["n_leading"] >= 1).all()
 
@@ -59,4 +61,13 @@ def test_no_leading_sectors_reported_not_silently_dropped():
     closes["LEAD"] = closes["LAG"]          # nothing outperforms
     results, skipped = validate.walk_forward(closes, bench, "medium", 21, 21)
     assert skipped["no_leading"] > 0
-    assert results.empty or np.isfinite(results["excess"].to_numpy()).all()
+    assert not results.empty
+    assert (results["status"] == "cash").all()
+    assert (results["basket"] == 0.0).all()
+
+
+def test_same_close_entry_is_rejected():
+    closes, bench = _panel()
+    with pytest.raises(ValueError, match="entry_lag"):
+        validate.walk_forward(closes, bench, "medium", 21, 21,
+                              entry_lag=0)

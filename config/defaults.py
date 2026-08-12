@@ -3,18 +3,18 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
-OHLC_DIR = DATA_DIR / "ohlc"
+LEGACY_OHLC_DIR = DATA_DIR / "ohlc"
+OHLC_DIR = DATA_DIR / "ohlc_price_v2"
 BHAV_DIR = DATA_DIR / "bhav"
 CONSTITUENTS_DIR = DATA_DIR / "constituents"
+CONSTITUENTS_HISTORY_DIR = CONSTITUENTS_DIR / "history"
+INDEX_CLOSE_DIR = DATA_DIR / "index_close"
 
 BENCHMARK_SYMBOL = "^CRSLDX"          # Nifty 500 on Yahoo
 
-# sector key -> (yahoo_symbol, nse_constituents_slug)
-# Verified live 2026-08-11 via scripts/smoke_live.py. HEALTHCARE, OIL_GAS and
-# CONSUMER_DUR resolve on Yahoo but are quote-only (one row of history, no
-# daily series at any period/start), so sector_scan drops them with a warning
-# until a Kite/NSE historical source lands. Their constituent lists are fine —
-# `drill` on them still fails the history guard, by design.
+# sector key -> (legacy Yahoo symbol, NSE constituents slug). Current index
+# scans use NSE's official daily all-indices archive; Yahoo remains useful for
+# the longer legacy validation history and for constituent OHLCV.
 SECTORS = {
     "AUTO":         ("^CNXAUTO", "ind_niftyautolist"),
     "BANK":         ("^NSEBANK", "ind_niftybanklist"),
@@ -34,28 +34,67 @@ SECTORS = {
     "CONSUMER_DUR": ("NIFTY_CONSR_DURBL.NS", "ind_niftyconsumerdurableslist"),
 }
 
+# Official names in NSE's daily ``ind_close_all_DDMMYYYY.csv`` archive.
+INDEX_NAMES_BY_SYMBOL = {
+    BENCHMARK_SYMBOL: "Nifty 500",
+    "^CNXAUTO": "Nifty Auto",
+    "^NSEBANK": "Nifty Bank",
+    "NIFTY_FIN_SERVICE.NS": "Nifty Financial Services",
+    "^CNXFMCG": "Nifty FMCG",
+    "^CNXIT": "Nifty IT",
+    "^CNXMEDIA": "Nifty Media",
+    "^CNXMETAL": "Nifty Metal",
+    "^CNXPHARMA": "Nifty Pharma",
+    "NIFTY_HEALTHCARE.NS": "Nifty Healthcare Index",
+    "^CNXPSUBANK": "Nifty PSU Bank",
+    "NIFTY_PVT_BANK.NS": "Nifty Private Bank",
+    "^CNXREALTY": "Nifty Realty",
+    "^CNXENERGY": "Nifty Energy",
+    "NIFTY_OIL_AND_GAS.NS": "Nifty Oil & Gas",
+    "^CNXINFRA": "Nifty Infrastructure",
+    "NIFTY_CONSR_DURBL.NS": "Nifty Consumer Durables",
+}
+
 RRG_WINDOWS = {"short": 10, "medium": 21, "long": 63}   # trading days
 RANK_WINDOW = "medium"                                   # window used for ranking/quadrant
+RRG_NEUTRAL_BAND = 0.10      # +/- points around either 100 axis is Neutral
 
 # 10y spans several regimes, so walk-forward validation isn't fitted to one.
 # All index symbols carry full daily history back to 2016 (checked 2026-08-11).
 HISTORY_PERIOD = "10y"       # yfinance period for a full fetch
+YAHOO_FETCH_RETRIES = 2
+YAHOO_RETRY_SLEEP = 0.5
 CMF_PERIOD = 20
 DELIVERY_SHORT = 5           # sessions in the short delivery average
 DELIVERY_LONG = 20           # sessions in the long delivery average
-DELIVERY_LOOKBACK_DAYS = 45  # business days of bhavcopy files to keep
+DELIVERY_LOOKBACK_DAYS = 90  # enough for 21-day stock RS ratio + momentum
+EQUITY_LOOKBACK_BDAYS = 90
+DELIVERY_RETRY_BDAYS = 5     # retry recent 404/stale payloads on refresh
+MISSING_MARKER_TTL_HOURS = 24
+MAX_DELIVERY_LAG_BDAYS = 2
 LIQUIDITY_MIN_ADTV_INR = 5e7 # ₹5 crore average daily traded value
 ADTV_WINDOW = 20
+
+# The current RRG needs 157 observations for the 63-day ratio + momentum.
+# One NSE daily archive contains every index, so this restores all 16 sectors
+# with a single shared backfill.
+INDEX_LOOKBACK_BDAYS = 260
+MAX_PRICE_LAG_BDAYS = 0
+VALIDATION_COST_BPS = 10.0
 
 WEIGHTS = {"rs": 0.40, "momentum": 0.30, "moneyflow": 0.30}
 
 NSE_INDEX_URL = "https://nsearchives.nseindia.com/content/indices/{slug}.csv"
 NSE_BHAV_URL = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{ddmmyyyy}.csv"
+NSE_INDEX_CLOSE_URL = "https://nsearchives.nseindia.com/content/indices/ind_close_all_{ddmmyyyy}.csv"
 HTTP_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
                   "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
     "Accept": "text/csv,*/*",
 }
 REQUEST_TIMEOUT = 30
+NSE_FETCH_RETRIES = 3
+NSE_RETRY_SLEEP = 0.5
 FETCH_SLEEP = 0.35           # polite delay between NSE downloads, seconds
+INDEX_FETCH_SLEEP = 0.05     # one small public archive file per session
 CONSTITUENTS_MAX_AGE_DAYS = 7

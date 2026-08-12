@@ -34,23 +34,27 @@ def rs_momentum(ratio: pd.Series, window: int, roc_period: int | None = None) ->
     return _zscore100(roc, window)
 
 
-def quadrant(ratio: float, momentum: float) -> str:
+def quadrant(ratio: float, momentum: float, neutral_band: float = 0.0) -> str:
     if pd.isna(ratio) or pd.isna(momentum):
         return "N/A"
-    if ratio >= 100.0 and momentum >= 100.0:
+    if (abs(ratio - 100.0) <= neutral_band
+            or abs(momentum - 100.0) <= neutral_band):
+        return "Neutral"
+    if ratio > 100.0 and momentum > 100.0:
         return "Leading"
-    if ratio >= 100.0:
+    if ratio > 100.0:
         return "Weakening"
-    if momentum >= 100.0:
+    if momentum > 100.0:
         return "Improving"
     return "Lagging"
 
 
 def rrg_snapshot(closes: pd.DataFrame, benchmark: pd.Series,
-                 windows: dict[str, int]) -> pd.DataFrame:
+                 windows: dict[str, int], neutral_band: float = 0.0) -> pd.DataFrame:
     rows = {}
-    w_short = min(windows, key=windows.get)
-    w_long = max(windows, key=windows.get)
+    ordered_windows = sorted(windows, key=windows.get)
+    w_short = ordered_windows[0]
+    w_medium = ordered_windows[1] if len(ordered_windows) > 1 else w_short
     for col in closes.columns:
         rs = rs_line(closes[col].dropna(), benchmark)
         row: dict[str, object] = {}
@@ -60,10 +64,12 @@ def rrg_snapshot(closes: pd.DataFrame, benchmark: pd.Series,
             r, m = (ratio.iloc[-1], mom.iloc[-1]) if len(rs) else (np.nan, np.nan)
             row[f"ratio_{name}"] = r
             row[f"mom_{name}"] = m
-            row[f"quadrant_{name}"] = quadrant(r, m)
+            row[f"quadrant_{name}"] = quadrant(r, m, neutral_band)
         rs_s = row[f"ratio_{w_short}"]
-        rs_l = row[f"ratio_{w_long}"]
-        row["mixed"] = (not pd.isna(rs_s) and not pd.isna(rs_l)
-                        and (rs_s - 100.0) * (rs_l - 100.0) < 0)
+        rs_m = row[f"ratio_{w_medium}"]
+        row["mixed"] = (not pd.isna(rs_s) and not pd.isna(rs_m)
+                        and (rs_s - 100.0) * (rs_m - 100.0) < 0)
+        row["mixed_pair"] = f"{w_short}/{w_medium}"
+        row["as_of"] = rs.index[-1] if len(rs) else pd.NaT
         rows[col] = row
     return pd.DataFrame.from_dict(rows, orient="index")

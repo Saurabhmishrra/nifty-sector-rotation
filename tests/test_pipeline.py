@@ -27,7 +27,7 @@ def test_sector_scan_ranks_and_labels():
     def fake_panel(symbols, *, refresh=False):
         return panel[[s for s in symbols if s in panel.columns]]
 
-    snap = pipeline.sector_scan(panel_fn=fake_panel)
+    snap = pipeline.sector_scan(panel_fn=fake_panel, strict_coverage=False)
     assert list(snap.index) == ["IT", "METAL"]
     assert snap.loc["IT", "quadrant_medium"] == "Leading"
     assert snap.loc["IT", "direction"] == "accelerating"
@@ -45,7 +45,7 @@ def test_sector_scan_drops_indices_with_too_little_history(capsys):
     def fake_panel(symbols, *, refresh=False):
         return panel[[s for s in symbols if s in panel.columns]]
 
-    snap = pipeline.sector_scan(panel_fn=fake_panel)
+    snap = pipeline.sector_scan(panel_fn=fake_panel, strict_coverage=False)
     assert "HEALTHCARE" not in snap.index
     assert list(snap.index) == ["IT", "METAL"]
     assert "HEALTHCARE" in capsys.readouterr().out
@@ -94,8 +94,9 @@ def test_sector_drill_orders_and_filters():
         "ILLIQ": sector * (1 + 0.00005 * t**2),
     }
 
-    def fake_constituents(sec, *, refresh=False):
+    def fake_constituents_asof(sec, as_of):
         assert sec == "IT"
+        assert pd.Timestamp(as_of) == _dates(n)[-1]
         return list(stocks)
 
     def fake_ohlc(symbol, *, refresh=False):
@@ -109,7 +110,7 @@ def test_sector_drill_orders_and_filters():
 
     deliv = pd.DataFrame(
         {"WINNER": 30.0, "INLINE": 30.0, "LOSER": 30.0},
-        index=_dates(25),
+        index=_dates(n)[-25:],
     )
     deliv.loc[deliv.index[-5]:, "WINNER"] = 45.0
 
@@ -117,15 +118,20 @@ def test_sector_drill_orders_and_filters():
         return deliv
 
     out = pipeline.sector_drill(
-        "IT", top=10,
+        "IT", top=10, as_of=_dates(n)[-1],
         panel_fn=fake_panel, ohlc_fn=fake_ohlc,
-        constituents_fn=fake_constituents, delivery_fn=fake_delivery,
+        constituents_fn=lambda *a, **k: (_ for _ in ()).throw(
+            AssertionError("current membership must not be used")),
+        constituents_asof_fn=fake_constituents_asof,
+        delivery_fn=fake_delivery,
     )
     assert "ILLIQ" not in out.index          # liquidity floor
     assert out.index[0] == "WINNER"
     assert out.loc["WINNER", "ratio_vs_market"] > 100
     assert {"composite", "flag", "rationale"} <= set(out.columns)
     assert len(out) <= 10
+    assert (out["as_of"] == _dates(n)[-1]).all()
+    assert (out["delivery_as_of"] == _dates(n)[-1]).all()
 
 
 def test_sector_drill_without_delivery():
@@ -147,3 +153,36 @@ def test_sector_drill_without_delivery():
     )
     assert (out["flag"] == "N/A").all()
     assert out.index[0] == "AAA"
+
+
+def test_sector_scan_rejects_stale_series():
+    panel = _sector_panel()
+    panel.loc[panel.index[-1], defaults.SECTORS["METAL"][0]] = np.nan
+
+    def fake_panel(symbols, *, refresh=False):
+        return panel[[s for s in symbols if s in panel.columns]]
+
+    with pytest.raises(RuntimeError, match="incomplete sector coverage"):
+        pipeline.sector_scan(panel_fn=fake_panel, strict_coverage=True)
+
+    snap = pipeline.sector_scan(panel_fn=fake_panel, strict_coverage=False)
+    assert list(snap.index) == ["IT"]
+    assert snap.attrs["as_of"] == panel.index[-1]
+
+
+def test_membership_snapshot_failure_is_reported_without_losing_price_scan():
+    panel = _sector_panel()
+
+    def fake_panel(symbols, *, refresh=False):
+        return panel[[s for s in symbols if s in panel.columns]]
+
+    def fake_membership(sector, *, refresh=False):
+        if sector == "IT":
+            raise TimeoutError("snapshot endpoint")
+        return ["AAA"]
+
+    snap = pipeline.sector_scan(
+        panel_fn=fake_panel, strict_coverage=False, capture_membership=True,
+        membership_fn=fake_membership)
+    assert list(snap.index) == ["IT", "METAL"]
+    assert snap.attrs["membership_snapshot_errors"] == ["IT"]

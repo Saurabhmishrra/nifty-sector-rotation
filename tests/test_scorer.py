@@ -43,14 +43,32 @@ def test_flags_and_rationale():
     assert "CONFIRMED" in out.loc["A", "rationale"]
 
 
-def test_all_nan_delivery_falls_back_to_cmf():
+def test_explicit_no_delivery_mode_uses_cmf_only():
     t = _table().drop(index="D")
     t["deliv_trend"] = np.nan
-    out = scorer.composite_scores(t, WEIGHTS, min_adtv=5e7)
+    out = scorer.composite_scores(t, WEIGHTS, min_adtv=5e7,
+                                  require_delivery=False)
     # mf_rank == cmf rank alone: A=1, B=1/3, C=2/3
     assert out.loc["A", "mf_rank"] == pytest.approx(1.0)
     assert out.loc["B", "mf_rank"] == pytest.approx(1 / 3, abs=1e-6)
     assert (out["flag"] == "N/A").all()
+    assert (out["score_mode"] == "cmf-only").all()
+
+
+def test_required_delivery_drops_only_incomplete_rows_before_ranking():
+    t = _table().drop(index="D")
+    t.loc["A", "deliv_trend"] = np.nan
+    out = scorer.composite_scores(t, WEIGHTS, min_adtv=5e7,
+                                  require_delivery=True)
+    assert "A" not in out.index
+    assert set(out.index) == {"B", "C"}
+    assert (out["score_mode"] == "cmf+delivery").all()
+
+
+def test_invalid_weights_rejected():
+    with pytest.raises(ValueError, match="sum to one"):
+        scorer.composite_scores(_table(), {"rs": .4, "momentum": .3,
+                                           "moneyflow": .2}, 0)
 
 
 def test_nan_rs_rows_dropped():

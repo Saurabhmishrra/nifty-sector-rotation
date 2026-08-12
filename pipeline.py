@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 from config import defaults
-from data_layer import nse, yahoo
+from data_layer import market, nse, yahoo
 from engine import moneyflow, rrg, scorer
 
 
@@ -15,64 +15,146 @@ def _min_history() -> int:
     return 2 * longest + longest // 2
 
 
+def _business_lag(last, target) -> int:
+    last_date = pd.Timestamp(last).date()
+    target_date = pd.Timestamp(target).date()
+    if last_date > target_date:
+        return 0
+    return int(np.busday_count(last_date, target_date))
+
+
 def sector_scan(*, refresh: bool = False,
-                panel_fn=yahoo.close_panel) -> pd.DataFrame:
+                strict_coverage: bool = True,
+                capture_membership: bool = False,
+                membership_fn=nse.sector_constituents,
+                panel_fn=market.close_panel) -> pd.DataFrame:
     sector_syms = {name: ysym for name, (ysym, _) in defaults.SECTORS.items()}
     panel = panel_fn([defaults.BENCHMARK_SYMBOL, *sector_syms.values()],
                      refresh=refresh)
     if defaults.BENCHMARK_SYMBOL not in panel.columns:
         raise RuntimeError("benchmark data unavailable")
     bench = panel[defaults.BENCHMARK_SYMBOL].dropna()
+    if len(bench) < _min_history():
+        raise RuntimeError("benchmark has too little history")
+    as_of = bench.index[-1]
     present = {}
+    missing = []
     for name, sym in sector_syms.items():
         if sym not in panel.columns:
+            missing.append(name)
             continue
-        # Yahoo serves some newer indices as quote-only (one row of history).
-        if panel[sym].count() < _min_history():
+        series = panel[sym].dropna()
+        if len(series) < _min_history():
             print(f"warning: {name} ({sym}) has too little history, dropping")
+            missing.append(name)
+            continue
+        lag = _business_lag(series.index[-1], as_of)
+        if lag > defaults.MAX_PRICE_LAG_BDAYS:
+            print(f"warning: {name} ({sym}) is {lag} business day(s) stale, dropping")
+            missing.append(name)
             continue
         present[name] = sym
+    if missing and strict_coverage:
+        raise RuntimeError(f"incomplete sector coverage at {as_of.date()}: {', '.join(missing)}")
     closes = panel[list(present.values())].copy()
     closes.columns = list(present.keys())
-    snap = rrg.rrg_snapshot(closes, bench, defaults.RRG_WINDOWS)
+    snap = rrg.rrg_snapshot(closes, bench, defaults.RRG_WINDOWS,
+                            defaults.RRG_NEUTRAL_BAND)
     rank_col = f"ratio_{defaults.RANK_WINDOW}"
     mom_col = f"mom_{defaults.RANK_WINDOW}"
-    snap["direction"] = np.where(snap[mom_col] >= 100.0,
-                                 "accelerating", "decelerating")
-    return snap.sort_values(rank_col, ascending=False)
+    band = defaults.RRG_NEUTRAL_BAND
+    snap["direction"] = np.select(
+        [snap[mom_col] > 100.0 + band, snap[mom_col] < 100.0 - band],
+        ["accelerating", "decelerating"], default="neutral")
+    snap = snap.sort_values(rank_col, ascending=False)
+    snap.attrs.update({"as_of": as_of, "coverage": len(present),
+                       "universe": len(sector_syms), "missing": missing})
+    if capture_membership:
+        membership_errors = []
+        for sector in sector_syms:
+            # Weekly freshness rules still apply; every daily run creates an
+            # immutable dated copy of the latest known membership.
+            try:
+                membership_fn(sector, refresh=False)
+            except Exception as exc:  # price scan remains usable; history is explicit
+                membership_errors.append(sector)
+                print(f"warning: failed to snapshot {sector} constituents: {exc}")
+        snap.attrs["membership_snapshot_errors"] = membership_errors
+    return snap
 
 
 def sector_drill(sector: str, *, top: int = 10, refresh: bool = False,
                  include_delivery: bool = True,
-                 panel_fn=yahoo.close_panel, ohlc_fn=yahoo.load_ohlc,
+                 as_of=None, weights: dict[str, float] | None = None,
+                 panel_fn=market.close_panel, ohlc_fn=market.load_ohlc,
                  constituents_fn=nse.sector_constituents,
+                 constituents_asof_fn=nse.sector_constituents_asof,
                  delivery_fn=nse.delivery_panel) -> pd.DataFrame:
+    if top < 1:
+        raise ValueError("top must be positive")
     sector_sym = defaults.SECTORS[sector][0]
+    requested_as_of = as_of is not None
     index_panel = panel_fn([sector_sym, defaults.BENCHMARK_SYMBOL],
                            refresh=refresh)
-    sector_close = index_panel[sector_sym].dropna()
+    required_indices = {sector_sym, defaults.BENCHMARK_SYMBOL}
+    if not required_indices <= set(index_panel.columns):
+        raise RuntimeError(f"index data unavailable for {sector}")
+    if as_of is not None:
+        target = pd.Timestamp(as_of).normalize()
+        index_panel = index_panel.loc[index_panel.index <= target]
     bench_close = index_panel[defaults.BENCHMARK_SYMBOL].dropna()
+    if bench_close.empty:
+        raise RuntimeError("benchmark has no data on or before requested as-of date")
+    as_of = bench_close.index[-1]
+    sector_close = index_panel[sector_sym].dropna()
     if len(sector_close) < _min_history():
         print(f"warning: {sector} ({sector_sym}) has too little history to drill")
         return pd.DataFrame()
+    if _business_lag(sector_close.index[-1], as_of) > defaults.MAX_PRICE_LAG_BDAYS:
+        raise RuntimeError(f"{sector} index is stale at {as_of.date()}")
 
-    deliv = delivery_fn(refresh_today=refresh) if include_delivery else pd.DataFrame()
+    deliv = (delivery_fn(refresh_today=refresh, today=as_of)
+             if include_delivery else pd.DataFrame())
+    if not deliv.empty:
+        deliv = deliv.loc[deliv.index <= as_of]
+
+    if requested_as_of and constituents_asof_fn is not None:
+        constituents = constituents_asof_fn(sector, as_of)
+    else:
+        constituents = constituents_fn(sector, refresh=refresh)
 
     w = defaults.RRG_WINDOWS[defaults.RANK_WINDOW]
     rows = {}
-    for nse_sym in constituents_fn(sector, refresh=refresh):
+    ysymbols = [nse.yahoo_symbol(symbol) for symbol in constituents]
+    batch_frames = (market.load_many_ohlc(
+                        ysymbols, refresh=refresh and not include_delivery,
+                        today=as_of)
+                    if ohlc_fn is market.load_ohlc else None)
+    for nse_sym in constituents:
         ysym = nse.yahoo_symbol(nse_sym)
         try:
-            ohlc = ohlc_fn(ysym, refresh=refresh)
+            ohlc = (batch_frames[ysym] if batch_frames is not None
+                    else ohlc_fn(ysym, refresh=refresh))
+            if ohlc is None or ohlc.empty:
+                raise yahoo.NoData(ysym)
         except yahoo.NoData:
             print(f"warning: no data for {ysym}, skipping")
             continue
+        ohlc = ohlc.loc[ohlc.index <= as_of]
         close = ohlc["close"].dropna()
+        if close.empty or _business_lag(close.index[-1], as_of) > defaults.MAX_PRICE_LAG_BDAYS:
+            print(f"warning: {ysym} is stale at {as_of.date()}, skipping")
+            continue
         ratio_sec = rrg.rs_ratio(rrg.rs_line(close, sector_close), w)
         mom_sec = rrg.rs_momentum(ratio_sec, w)
         ratio_mkt = rrg.rs_ratio(rrg.rs_line(close, bench_close), w)
-        deliv_series = (deliv[nse_sym] if nse_sym in deliv.columns
+        deliv_series = (deliv[nse_sym].dropna() if nse_sym in deliv.columns
                         else pd.Series(dtype=float))
+        delivery_as_of = deliv_series.index[-1] if len(deliv_series) else pd.NaT
+        if (len(deliv_series)
+                and _business_lag(delivery_as_of, as_of) > defaults.MAX_DELIVERY_LAG_BDAYS):
+            deliv_series = pd.Series(dtype=float)
+            delivery_as_of = pd.NaT
         rows[nse_sym] = {
             "ratio_vs_sector": ratio_sec.iloc[-1] if len(ratio_sec) else np.nan,
             "mom_vs_sector": mom_sec.iloc[-1] if len(mom_sec) else np.nan,
@@ -81,10 +163,16 @@ def sector_drill(sector: str, *, top: int = 10, refresh: bool = False,
             "deliv_trend": moneyflow.delivery_trend(
                 deliv_series, defaults.DELIVERY_SHORT, defaults.DELIVERY_LONG),
             "adtv": moneyflow.adtv(ohlc, defaults.ADTV_WINDOW),
+            "as_of": as_of,
+            "delivery_as_of": delivery_as_of,
         }
     table = pd.DataFrame.from_dict(rows, orient="index")
     if table.empty:
         return table
-    scored = scorer.composite_scores(table, defaults.WEIGHTS,
-                                     defaults.LIQUIDITY_MIN_ADTV_INR)
-    return scored.head(top)
+    scored = scorer.composite_scores(table, weights or defaults.WEIGHTS,
+                                     defaults.LIQUIDITY_MIN_ADTV_INR,
+                                     require_delivery=include_delivery)
+    result = scored.head(top)
+    result.attrs.update({"as_of": as_of, "constituents": len(constituents),
+                         "priced": len(table), "eligible": len(scored)})
+    return result

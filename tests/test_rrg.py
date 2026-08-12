@@ -46,6 +46,8 @@ def test_quadrants():
     assert rrg.quadrant(99.0, 101.0) == "Improving"
     assert rrg.quadrant(99.0, 99.0) == "Lagging"
     assert rrg.quadrant(float("nan"), 99.0) == "N/A"
+    assert rrg.quadrant(100.0, 100.0) == "Neutral"
+    assert rrg.quadrant(100.05, 101.0, neutral_band=0.1) == "Neutral"
 
 
 def _synthetic_panel(n=300):
@@ -69,17 +71,16 @@ def test_snapshot_quadrants_and_sorting():
 
 
 def test_snapshot_mixed_flag():
-    # short-window ratio and long-window ratio on opposite sides of 100:
-    # long downtrend with a modest recent pop — the last bars sit above the
-    # 10-day mean (short ratio > 100) but far below the 63-day mean.
+    # short-window ratio and medium-window ratio on opposite sides of 100.
     n = 300
     t = np.arange(n, dtype=float)
     bench = pd.Series(100.0, index=_dates(n), name="BENCH")
     rs = 2.0 - 0.003 * t
-    rs[-8:] = rs[-9] + 0.002 * np.arange(1, 9)
+    rs[-2:] = rs[-3] + 0.005 * np.arange(1, 3)
     closes = pd.DataFrame({"FLIP": bench * rs})
     snap = rrg.rrg_snapshot(closes, bench, {"short": 10, "medium": 21, "long": 63})
     assert bool(snap.loc["FLIP", "mixed"]) is True
+    assert snap.loc["FLIP", "mixed_pair"] == "short/medium"
 
 
 def test_no_look_ahead_truncation_invariance():

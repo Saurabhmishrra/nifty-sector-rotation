@@ -34,5 +34,8 @@ def confirmation_flag(cmf_last: float, deliv_trend_value: float) -> str:
 
 
 def adtv(ohlc: pd.DataFrame, window: int = 20) -> float:
-    traded_value = (ohlc["close"] * ohlc["volume"]).rolling(window).mean()
+    # Split-adjusted close is right for RS; actual close is right for rupee
+    # turnover. Synthetic/test frames may not carry raw_close.
+    price = ohlc["raw_close"] if "raw_close" in ohlc else ohlc["close"]
+    traded_value = (price * ohlc["volume"]).rolling(window).mean()
     return float(traded_value.iloc[-1]) if len(traded_value) else float("nan")

@@ -4,6 +4,8 @@ Run: venv/bin/streamlit run app.py
 """
 from __future__ import annotations
 
+import hashlib
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -11,15 +13,37 @@ import streamlit as st
 import pipeline
 from config import defaults
 
+# Modules whose code determines the shape of the cached frames.
+_CACHED_SOURCES = (
+    [defaults.PROJECT_ROOT / "pipeline.py", defaults.PROJECT_ROOT / "config" / "defaults.py"]
+    + sorted((defaults.PROJECT_ROOT / "engine").glob("*.py"))
+    + sorted((defaults.PROJECT_ROOT / "data_layer").glob("*.py"))
+)
+
+
+def _code_version() -> str:
+    """Fingerprint of the modules that build the cached frames.
+
+    `st.cache_data` keys on the decorated function's own code and arguments,
+    not on the functions it calls. Editing pipeline.py or the engine under a
+    running server therefore leaves pre-edit frames in the cache while the
+    reloaded view code expects the new columns. Passing this fingerprint as an
+    argument turns any such edit into a cache miss.
+    """
+    digest = hashlib.sha256()
+    for path in _CACHED_SOURCES:
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]
+
 
 @st.cache_data(ttl=3600)
-def _scan(refresh: bool) -> pd.DataFrame:
-    return pipeline.sector_scan(refresh=refresh)
+def _scan(code_version: str) -> pd.DataFrame:
+    return pipeline.sector_scan(refresh=False)
 
 
 @st.cache_data(ttl=3600)
-def _drill(sector: str, refresh: bool, include_delivery: bool) -> pd.DataFrame:
-    return pipeline.sector_drill(sector, refresh=refresh,
+def _drill(sector: str, include_delivery: bool, code_version: str) -> pd.DataFrame:
+    return pipeline.sector_drill(sector, refresh=False,
                                  include_delivery=include_delivery)
 
 
@@ -65,13 +89,18 @@ def sector_view(snap: pd.DataFrame) -> pd.DataFrame:
 
 def stock_view(scored: pd.DataFrame) -> pd.DataFrame:
     cols = ["composite", "ratio_vs_sector", "mom_vs_sector",
-            "ratio_vs_market", "cmf", "deliv_trend", "flag", "rationale"]
+            "ratio_vs_market", "cmf", "deliv_trend", "flag", "score_mode",
+            "as_of", "delivery_as_of", "rationale"]
     view = scored[cols].rename(columns={
         "composite": "Score", "ratio_vs_sector": "RS vs sector",
         "mom_vs_sector": "Mom vs sector", "ratio_vs_market": "RS vs mkt",
         "cmf": "CMF", "deliv_trend": "Deliv Δpp", "flag": "Flag",
+        "score_mode": "Score mode", "as_of": "Price as of",
+        "delivery_as_of": "Delivery as of",
         "rationale": "Rationale"})
-    return view.round(3)
+    numeric = view.select_dtypes(include="number").columns
+    view[numeric] = view[numeric].round(3)
+    return view
 
 
 def main():
@@ -84,14 +113,30 @@ def main():
     window = st.sidebar.selectbox("RRG window", list(defaults.RRG_WINDOWS),
                                   index=1)
 
-    snap = _scan(refresh)
+    code_version = _code_version()
+    if refresh:
+        _scan.clear()
+        _drill.clear()
+        snap = pipeline.sector_scan(refresh=True, capture_membership=True)
+    else:
+        snap = _scan(code_version)
+    as_of = snap.attrs.get("as_of")
+    coverage = snap.attrs.get("coverage", len(snap))
+    universe = snap.attrs.get("universe", len(defaults.SECTORS))
+    if as_of is not None:
+        st.caption(f"Prices as of {pd.Timestamp(as_of).date()} · coverage {coverage}/{universe}")
+    membership_errors = snap.attrs.get("membership_snapshot_errors", [])
+    if membership_errors:
+        st.warning("Membership snapshots failed for: " + ", ".join(membership_errors))
     st.plotly_chart(rrg_figure(snap, window), use_container_width=True)
     st.dataframe(sector_view(snap), use_container_width=True)
 
     st.header("Drill-down")
     sector = st.selectbox("Sector", list(snap.index))
     if sector:
-        scored = _drill(sector, refresh, include_delivery)
+        scored = (pipeline.sector_drill(
+            sector, refresh=True, include_delivery=include_delivery)
+            if refresh else _drill(sector, include_delivery, code_version))
         if scored.empty:
             st.info(f"{sector}: nothing to rank — no history, or no "
                     f"constituent cleared the liquidity filter.")

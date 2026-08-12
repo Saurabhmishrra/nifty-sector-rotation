@@ -1,6 +1,6 @@
 # Sector Rotation Scanner
 
-NSE sector rotation & money-flow scanner. RRG relative strength of the Nifty
+NSE sector rotation & money-flow scanner. RRG relative strength of all 16 Nifty
 sectoral indices vs Nifty 500, with a stock-level drill-down blending RS rank,
 RS-momentum rank, and money-flow confirmation (CMF-20 + NSE delivery %).
 
@@ -23,80 +23,88 @@ Plan: `docs/superpowers/plans/2026-08-11-sector-rotation-scanner.md`
     venv/bin/python cli.py drill AUTO --top 10   # drill into one sector
     venv/bin/streamlit run app.py                # dashboard (RRG scatter + tables)
     venv/bin/python scripts/smoke_live.py        # verify data endpoints
-    venv/bin/python scripts/validate.py          # walk-forward sanity check
+    venv/bin/python scripts/validate.py          # sector walk-forward check
+    venv/bin/python scripts/validate_stocks.py METAL  # point-in-time stock check
+    venv/bin/python scripts/validate_stocks.py METAL --weights .5 .3 .2
 
-Daily cadence: `cli.py scan --refresh --drill-leading` after ~19:00 IST
-(the bhavcopy delivery file is published in the evening). The first drill
-backfills ~45 days of bhavcopy files and takes about 30 seconds; later runs
-reuse the cache under `data/`.
+Daily cadence: `cli.py scan --refresh --drill-candidates` after ~19:00 IST.
+The refresh captures immutable constituent snapshots for later point-in-time
+validation. The first scan backfills roughly one trading year of official NSE
+all-index files; the first drill backfills 90 business days of NSE security
+bhavcopies. Later runs reuse the cache under `data/`.
 
 ## Method
 
 - RRG (RS-Ratio / RS-Momentum, open recreation of the JdK framework) over
   10/21/63-day windows. Ranking and quadrant labels key off the 21-day window;
-  the `mixed` flag marks sectors whose 10-day and 63-day RS-Ratios sit on
-  opposite sides of 100 — short- and medium-term disagreement, i.e. noise
-  rather than a clean rotation.
+  the `mixed` flag marks 10-day vs 21-day disagreement. Either axis within
+  +/-0.10 of 100 is `Neutral`, avoiding false Leading labels at the centerline.
 - Stock drill-down ranks constituents against **the sector index**, not the
   market, so a stock does not score well merely because its sector is hot.
   RS vs Nifty 500 is reported alongside for context.
 - Composite = 40% RS rank + 30% momentum rank + 30% money flow (CMF-20 and
   the delivery-% trend, 5-day mean minus 20-day mean), all as cross-sectional
   percentile ranks within the sector, after a ₹5 crore ADTV liquidity filter.
+  Delivery-enabled rankings require both CMF and delivery data before ranking;
+  `--no-delivery` is explicitly labelled as a separate `cmf-only` score mode.
+- Current index OHLC comes from NSE's official daily `ind_close_all` archive,
+  restoring all 16 sectors. Current constituent OHLCV and delivery both come
+  from the official `sec_bhavdata_full` file, avoiding per-ticker throttling and
+  keeping stocks and indices on a price-return basis. Obvious split/bonus links
+  use NSE's adjusted previous close; actual close is retained for ADTV.
 - Delivery % comes from NSE's daily `sec_bhavdata_full` file, cached under
   `data/bhav/`; market holidays are recorded with `.missing` markers so they
   are not refetched. Rows are keyed by the `DATE1` inside each payload rather
   than by the filename — NSE occasionally serves a previous session at a
   given date's URL (seen live: the 26-Jun-2026 URL returned 25-Jun data),
   and trusting the filename would double-count that session under a wrong date.
-- All rolling windows are trailing-only. The engine's truncation-invariance
-  test is the no-look-ahead proof: the value at bar *t* is identical whether
-  or not later bars exist.
+- All rolling windows are trailing-only and every current ranking enforces one
+  common price `as_of` date. Delivery carries its own `delivery_as_of` date and
+  is rejected when stale.
 
-## Data coverage caveat
+## Point-in-time constituent history
 
-`NIFTY_HEALTHCARE.NS`, `NIFTY_OIL_AND_GAS.NS` and `NIFTY_CONSR_DURBL.NS`
-resolve on Yahoo but are **quote-only** — one row, no daily series at any
-period or start date. `sector_scan` drops them with a warning, so 13 of the
-16 configured sectors are scanned. Their NSE constituent lists download fine;
-only the index price history is missing. Fixing this needs a different
-historical source (Kite Connect, phase 2 in the spec).
+Each refreshed daily scan stores the observed membership of all 16 sectors
+under `data/constituents/history/`. `validate_stocks.py` only uses a snapshot
+that existed on or before its signal date. It deliberately exits with a clear
+message until enough genuine snapshots and later prices have accumulated;
+today's membership is never projected backward to fabricate a result.
 
 ## Walk-forward results
 
-`scripts/validate.py` rebalances every `hold` bars, holds the Leading sectors
-equal-weight, and compares the forward return to Nifty 500. Each snapshot is
-computed from truncated data, so no rebalance sees its own future. Ten years
-of daily history (2016-08-11 to 2026-08-11), 13 sectors:
+`scripts/validate.py` computes the signal at close *t*, enters at *t+1*, holds
+Leading sectors equal-weight, deducts 10 bps per invested rebalance, and uses
+cash when no sector is Leading. Missing future exits exclude the whole basket
+rather than reweighting survivors. Ten years of daily history (2016-08-11 to
+2026-08-11); the three newer official-source sectors participate wherever their
+recent archive history is sufficient:
 
 | window | hold | rebalances | mean excess/period | median | hit rate |
 |--------|------|-----------|--------------------|--------|----------|
-| 10d    | 21   | 114       | −0.02%             | −0.24% | 46%      |
-| 21d    | 21   | 111       | **+0.50%**         | +0.13% | 54%      |
-| 63d    | 21   | 106       | −0.34%             | −0.24% | 44%      |
-| 21d    | 5    | 464       | +0.11%             | +0.05% | 51%      |
-| 21d    | 10   | 231       | +0.25%             | +0.22% | 56%      |
-| 21d    | 63   | 35        | +0.35%             | +0.17% | 57%      |
+| 10d    | 21   | 112       | −0.31%             | +0.05% | 51%      |
+| 21d    | 21   | 112       | **+0.15%**         | +0.17% | 54%      |
+| 63d    | 21   | 106       | −0.43%             | −0.43% | 40%      |
+| 21d    | 5    | 475       | −0.04%             | −0.12% | 44%      |
+| 21d    | 10   | 237       | +0.10%             | −0.03% | 50%      |
+| 21d    | 63   | 37        | −0.14%             | −0.08% | 49%      |
 
-Read this honestly: the 21-day window is the best of the three and is the
-configured default, and it stays positive across every hold period tested,
-which is the robustness that matters. But the edge is thin — a 54% hit rate
-with a mean well above the median means the average is carried by a few large
-winners (best period +18%, worst −9.7%), not by consistent outperformance.
-Treat the ranking as a shortlist for further work, not a signal to trade
-mechanically. The scoring weights (40/30/30) are the spec's starting values
-and have **not** been optimized; doing so on this sample would be curve-fitting.
+Read this honestly: 21 days remains the least-bad tested window, but the edge is
+small and not robust across holding periods after realistic timing and costs.
+Treat the ranking as a research shortlist, not a mechanical trade signal. The
+40/30/30 stock weights remain starting values; real point-in-time stock
+validation begins only after enough prospective membership history exists.
 
 ## Layout
 
     config/defaults.py     all tunables: symbols, windows, weights, thresholds
-    data_layer/yahoo.py    OHLCV fetch + per-symbol CSV cache
-    data_layer/nse.py      index constituents + delivery-% bhavcopy ETL
+    data_layer/market.py   routes official NSE current prices / Yahoo research
+    data_layer/yahoo.py    split-only-adjusted legacy research OHLCV cache
+    data_layer/nse.py      index/stock OHLCV, delivery ETL, membership snapshots
     engine/rrg.py          RS-Ratio, RS-Momentum, quadrants (pure functions)
     engine/moneyflow.py    CMF, delivery trend, confirmation flag, ADTV
     engine/scorer.py       composite ranking
     pipeline.py            orchestration: sector_scan, sector_drill
     cli.py / app.py        terminal and Streamlit front ends
-    scripts/               live smoke test, walk-forward validation
+    scripts/               live smoke tests, sector + stock walk-forward checks
 
 Every fetcher is injectable, so the whole test suite runs offline.

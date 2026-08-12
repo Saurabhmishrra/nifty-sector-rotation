@@ -120,7 +120,8 @@ with a one-line rationale (RS rank + momentum + delivery confirmation) per pick.
    - `rs_momentum = 100 + (roc − rolling_mean(roc, w)) / rolling_std(roc, w)`
 3. **Windows**: short=10, medium=21, long=63 trading days. Ranking and
    quadrant labels keyed off **medium**; the **mixed** (noise) flag is set when
-   the short and long RS-Ratios sit on opposite sides of 100.
+   the short and medium RS-Ratios sit on opposite sides of 100. Either RRG axis
+   within +/-0.10 of 100 is Neutral, including the exact centerline.
 4. **Money flow**: CMF-20 (OBV dropped — spec offers either; one suffices) plus
    delivery trend = mean(DELIV_PER, last 5 sessions) − mean(DELIV_PER, last 20
    sessions). Confirmation flag: CONFIRMED (both positive), PARTIAL (one),
@@ -128,22 +129,29 @@ with a one-line rationale (RS rank + momentum + delivery confirmation) per pick.
 5. **Composite**: cross-sectional percentile ranks within the drilled cohort;
    composite = 0.40·rank(RS-Ratio vs sector) + 0.30·rank(RS-Momentum vs
    sector) + 0.30·mean(rank(CMF), rank(delivery trend)). Liquidity filter
-   (20-day mean of close×volume ≥ ₹5 crore) applied *before* ranking.
+   (20-day mean of actual close×volume ≥ ₹5 crore) applied *before* ranking.
+   A delivery-enabled run requires complete CMF and delivery inputs before a
+   stock enters the cross-section; no-delivery runs are labelled `cmf-only`.
 6. **Data endpoints** (all verified live 2026-08-11):
-   - Yahoo daily OHLCV via yfinance, cached as CSV per symbol under `data/ohlc/`.
+   - Current index OHLC: official NSE daily `ind_close_all_DDMMYYYY.csv`, which
+     covers Nifty 500 and all 16 sectors in one shared file.
+   - Current constituent OHLCV + delivery: official NSE daily
+     `sec_bhavdata_full_DDMMYYYY.csv`. Obvious split/bonus discontinuities are
+     linked with NSE's adjusted previous close.
+   - Yahoo is retained for longer legacy research. Its stock OHLC is adjusted
+     for splits only (not dividends) to stay comparable with price indices.
    - Constituents: `https://nsearchives.nseindia.com/content/indices/<slug>.csv`
      with a browser User-Agent; all 16 slugs verified. Cached 7 days.
    - Delivery: `https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_DDMMYYYY.csv`;
      per-day cache; 404 (holiday) recorded with a `.missing` marker file.
      Header columns carry leading spaces and must be stripped; filter `SERIES == "EQ"`.
-7. **Yahoo symbols for the newer sector indices** (Financial Services,
-   Healthcare, Private Bank, Oil & Gas, Consumer Durables) are provisional
-   until the live smoke test; the scanner warns and drops symbols that return
-   no data instead of crashing, and the smoke task repairs the config map.
-8. **Walk-forward validation**: `scripts/validate.py` — rebalance every
-   `hold` bars, long the Leading sectors from a data-truncated snapshot,
-   compare forward return vs benchmark. Reuses the engine, so the engine's
-   truncation-invariance test is the no-look-ahead proof.
+7. **Coverage/freshness**: current scans require all 16 sectors and one common
+   benchmark price date. Every output carries price and delivery as-of dates.
+8. **Walk-forward validation**: `scripts/validate.py` — signal at close t,
+   enter t+1 by default, deduct configurable costs, hold cash with no signal,
+   and reject incomplete future baskets instead of survivor reweighting.
+   `scripts/validate_stocks.py` requires immutable point-in-time constituent
+   snapshots captured by refreshed daily scans; it never backfills membership.
 9. **Streamlit dashboard**: single `app.py` — RRG scatter (plotly) with
    quadrant shading, window selector, sector table, drill-down table.
    Reads the same cache; no separate service.
