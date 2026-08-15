@@ -264,3 +264,31 @@ def test_drill_refuses_when_most_constituents_are_unpriced():
     assert out.empty
     assert "coverage" in out.attrs["refused"]
     assert out.attrs["coverage"] < defaults.MIN_PRICED_COVERAGE
+
+
+def test_scan_flags_a_uniformly_stale_market():
+    """review finding 7: as_of is derived from the benchmark, so if every
+    index is a session old they agree with each other and strict coverage
+    passes. Freshness must be measured against a real market session."""
+    panel = _sector_panel()
+
+    def fake_panel(symbols, *, refresh=False):
+        return panel[[s for s in symbols if s in panel.columns]]
+
+    last = panel.index[-1]
+    snap = pipeline.sector_scan(panel_fn=fake_panel, strict_coverage=False,
+                                expected_session=last + pd.tseries.offsets.BDay(3))
+    assert snap.attrs["benchmark_lag_bdays"] == 3
+    assert snap.attrs["stale"] is True
+
+
+def test_scan_is_not_stale_when_it_matches_the_expected_session():
+    panel = _sector_panel()
+
+    def fake_panel(symbols, *, refresh=False):
+        return panel[[s for s in symbols if s in panel.columns]]
+
+    snap = pipeline.sector_scan(panel_fn=fake_panel, strict_coverage=False,
+                                expected_session=panel.index[-1])
+    assert snap.attrs["benchmark_lag_bdays"] == 0
+    assert snap.attrs["stale"] is False

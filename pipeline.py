@@ -23,9 +23,17 @@ def _business_lag(last, target) -> int:
     return int(np.busday_count(last_date, target_date))
 
 
+def _expected_session(expected_session=None) -> pd.Timestamp:
+    if expected_session is not None:
+        return pd.Timestamp(expected_session).normalize()
+    today = pd.Timestamp.today().normalize()
+    return pd.Timestamp(np.busday_offset(today.date(), 0, roll="backward"))
+
+
 def sector_scan(*, refresh: bool = False,
                 strict_coverage: bool = True,
                 capture_membership: bool = False,
+                expected_session=None,
                 membership_fn=nse.sector_constituents,
                 panel_fn=market.close_panel) -> pd.DataFrame:
     sector_syms = {name: ysym for name, (ysym, _) in defaults.SECTORS.items()}
@@ -67,8 +75,16 @@ def sector_scan(*, refresh: bool = False,
         [snap[mom_col] > 100.0 + band, snap[mom_col] < 100.0 - band],
         ["accelerating", "decelerating"], default="neutral")
     snap = snap.sort_values(rank_col, ascending=False)
+    # Every lag check above is relative to `as_of`, which is the benchmark's
+    # own last bar — so a uniformly stale market agrees with itself and passes.
+    # This measures the benchmark against a real session instead.
+    target = _expected_session(expected_session)
+    benchmark_lag = _business_lag(as_of, target)
     snap.attrs.update({"as_of": as_of, "coverage": len(present),
-                       "universe": len(sector_syms), "missing": missing})
+                       "universe": len(sector_syms), "missing": missing,
+                       "expected_session": target,
+                       "benchmark_lag_bdays": benchmark_lag,
+                       "stale": bool(benchmark_lag > defaults.MAX_PRICE_LAG_BDAYS)})
     if capture_membership:
         membership_errors = []
         for sector in sector_syms:

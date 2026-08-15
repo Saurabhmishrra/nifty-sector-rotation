@@ -68,20 +68,29 @@ def walk_forward(closes: pd.DataFrame, bench: pd.Series, window_name: str,
     if hold < 1 or cost_bps < 0:
         raise ValueError("hold must be positive and cost_bps non-negative")
     skipped = {"no_leading": 0, "no_priced_entry": 0,
-               "incomplete_forward": 0}
+               "incomplete_forward": 0, "dropped_stale_signals": 0}
     for t in range(warmup, len(bench) - hold - entry_lag, hold):
         snap = rrg.rrg_snapshot(closes.iloc[:t + 1], bench.iloc[:t + 1],
                                 {window_name: window},
                                 defaults.RRG_NEUTRAL_BAND)
         leading = snap[snap[f"quadrant_{window_name}"] == "Leading"].index
+        # A sector with no close at t was still classified — rs_line drops
+        # missing observations, so the snapshot silently used an older bar.
+        # Production would refuse that reading, so the backtest must too.
+        n_signals = len(leading)
+        signal_row = closes.iloc[t]
+        leading = pd.Index([s for s in leading if pd.notna(signal_row.get(s))])
+        n_dropped = n_signals - len(leading)
         entry = t + entry_lag
         exit_ = entry + hold
         benchmark_return = float(bench.iloc[exit_] / bench.iloc[entry] - 1.0)
+        skipped["dropped_stale_signals"] += n_dropped
         if leading.empty:
             skipped["no_leading"] += 1
             rows.append({
                 "date": bench.index[t], "entry_date": bench.index[entry],
-                "exit_date": bench.index[exit_], "n_signals": 0,
+                "exit_date": bench.index[exit_], "n_signals": n_signals,
+                "n_selected": 0, "n_dropped_stale": n_dropped,
                 "n_leading": 0, "basket": 0.0,
                 "benchmark": benchmark_return, "status": "cash",
             })
@@ -100,7 +109,10 @@ def walk_forward(closes: pd.DataFrame, bench: pd.Series, window_name: str,
             "date": bench.index[t],
             "entry_date": bench.index[entry],
             "exit_date": bench.index[exit_],
-            "n_signals": len(leading),
+            "n_signals": n_signals,
+            "n_selected": len(leading),
+            "n_dropped_stale": n_dropped,
+            "held": ",".join(map(str, tradable)),
             "n_leading": len(fwd),
             "basket": float(fwd.mean() - cost_bps / 10_000.0),
             "benchmark": benchmark_return,
@@ -184,6 +196,8 @@ def main():
     print(f"cash rebalances:        {skipped['no_leading']} with no Leading sector")
     print(f"excluded rebalances:    {skipped['no_priced_entry']} with no priced entry, "
           f"{skipped['incomplete_forward']} with an incomplete exit basket")
+    print(f"stale signals dropped:  {skipped['dropped_stale_signals']} "
+          f"(sector classified without a close on the signal date)")
 
 
 if __name__ == "__main__":

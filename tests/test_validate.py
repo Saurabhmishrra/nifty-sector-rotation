@@ -51,9 +51,13 @@ def test_unpriced_sector_is_skipped_not_averaged_as_nan():
     closes.loc[closes.index[300:], "LEAD"] = np.nan
     results, skipped = validate.walk_forward(closes, bench, "medium", 21, 21)
     assert np.isfinite(results["excess"].to_numpy()).all()
-    assert skipped["incomplete_forward"] + skipped["no_priced_entry"] >= 1
-    # every counted rebalance really held at least one priced sector
-    assert (results["n_leading"] >= 1).all()
+    # The signal-date guard now catches this first — the sector is refused at
+    # classification rather than at the forward bar — so count every path.
+    assert (skipped["incomplete_forward"] + skipped["no_priced_entry"]
+            + skipped["dropped_stale_signals"]) >= 1
+    # every *invested* rebalance really held at least one priced sector
+    invested = results[results["status"] == "invested"]
+    assert (invested["n_leading"] >= 1).all()
 
 
 def test_no_leading_sectors_reported_not_silently_dropped():
@@ -103,3 +107,27 @@ def test_t_stat():
     t = validate.t_stat(ex)
     assert t == pytest.approx(ex.mean() / (ex.std(ddof=1) / np.sqrt(len(ex))))
     assert np.isnan(validate.t_stat(np.array([0.01])))
+
+
+def test_a_sector_without_a_signal_date_close_is_not_selected():
+    """review finding 2: rrg_snapshot drops missing observations per sector,
+    so a sector with no close at t was still classified from an older close
+    and then entered at t+1."""
+    closes, bench = _panel()
+    closes.iloc[-40:, closes.columns.get_loc("LEAD")] = np.nan   # LEAD goes dark
+    results, skipped = validate.walk_forward(closes, bench, "medium", 21, 5)
+    invested = results[results["status"] == "invested"]
+    # nothing may be held on a date where its own close is missing
+    for _, row in invested.iterrows():
+        t = bench.index.get_loc(row["date"])
+        assert row["n_dropped_stale"] >= 0
+        if pd.isna(closes.iloc[t]["LEAD"]):
+            assert "LEAD" not in str(row.get("held", ""))
+    assert "n_dropped_stale" in results.columns
+
+
+def test_coverage_is_recorded_per_rebalance():
+    closes, bench = _panel()
+    results, _ = validate.walk_forward(closes, bench, "medium", 21, 21)
+    assert {"n_signals", "n_selected", "n_dropped_stale"} <= set(results.columns)
+    assert (results["n_selected"] <= results["n_signals"]).all()
