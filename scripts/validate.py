@@ -121,6 +121,10 @@ def main():
     parser.add_argument("--weekly", action="store_true",
                         help="classic-RRG arm: W-FRI bars, 13-bar window")
     parser.add_argument("--weekly-window", type=int, default=13)
+    parser.add_argument("--start", default=None,
+                        help="ISO date: restrict history (for OOS splits)")
+    parser.add_argument("--end", default=None,
+                        help="ISO date: restrict history (for OOS splits)")
     parser.add_argument("--entry-lag", type=int, default=1)
     parser.add_argument("--cost-bps", type=float,
                         default=defaults.VALIDATION_COST_BPS)
@@ -149,6 +153,12 @@ def main():
     closes = panel[list(usable.values())].copy()
     closes.columns = list(usable.keys())
     closes, bench = closes.align(bench, join="inner", axis=0)
+    if args.start:
+        mask = bench.index >= pd.Timestamp(args.start)
+        closes, bench = closes.loc[mask], bench.loc[mask]
+    if args.end:
+        mask = bench.index <= pd.Timestamp(args.end)
+        closes, bench = closes.loc[mask], bench.loc[mask]
     if args.weekly:
         closes, bench = resample_weekly(closes, bench)
 
