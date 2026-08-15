@@ -78,14 +78,8 @@ def freshness(snap) -> tuple[str, bool]:
 
 
 def _render_cards(cards) -> None:
-    for column, card in zip(st.columns(len(cards)), cards):
-        with column:
-            st.markdown(
-                f"<div class='cockpit-card' style='--accent:{card.accent}'>"
-                f"<div class='cockpit-eyebrow'>{card.eyebrow}</div>"
-                f"<div class='value'>{card.value}</div>"
-                f"<div class='note'>{card.note}</div></div>",
-                unsafe_allow_html=True)
+    # One grid, not one st.column per card — see summary.cards_html.
+    st.markdown(summary.cards_html(cards), unsafe_allow_html=True)
 
 
 def _render_legend() -> None:

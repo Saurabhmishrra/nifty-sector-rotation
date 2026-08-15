@@ -61,18 +61,33 @@ def page_css(degraded: bool = False) -> str:
     }}
     /* the freshness line sits directly under the eyebrow — give it room */
     .cockpit-eyebrow + div {{ margin-top: 0.4rem; }}
+    /* One grid, so every card is as tall as the tallest. Per-column cards
+       take their natural height and the one whose text wraps stands proud. */
+    .cockpit-cards {{
+        display: grid; grid-template-columns: repeat(4, 1fr);
+        gap: 0.75rem; align-items: stretch;
+    }}
+    @media (max-width: 1100px) {{
+        .cockpit-cards {{ grid-template-columns: repeat(2, 1fr); }}
+    }}
+    @media (max-width: 620px) {{
+        .cockpit-cards {{ grid-template-columns: 1fr; }}
+    }}
     .cockpit-card {{
         background: {PALETTE['panel']};
         border: 1px solid {PALETTE['grid']};
         border-left: 3px solid var(--accent, {PALETTE['structure']});
-        border-radius: 6px; padding: 0.85rem 1rem; height: 100%;
+        border-radius: 6px; padding: 0.85rem 1rem;
+        display: flex; flex-direction: column;
     }}
+    /* push the note to the bottom so the explanations line up across cards */
+    .cockpit-card .note {{ margin-top: auto; }}
     .cockpit-card .value {{
         font-family: {MONO}; font-size: 1.05rem; color: {PALETTE['text']};
         margin-top: 0.35rem; line-height: 1.5;
     }}
     .cockpit-card .note {{
-        font-size: 0.78rem; color: {PALETTE['text_dim']}; margin-top: 0.3rem;
+        font-size: 0.78rem; color: {PALETTE['text_dim']}; padding-top: 0.5rem;
     }}
     .cockpit-chip {{
         font-family: {MONO}; font-size: 0.72rem; letter-spacing: 0.08em;

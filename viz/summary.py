@@ -1,6 +1,7 @@
 """The plain-English answer layer: four cards that say what the map shows."""
 from __future__ import annotations
 
+import html
 from typing import NamedTuple
 
 import pandas as pd
@@ -18,6 +19,25 @@ class Card(NamedTuple):
 
 def _names(frame: pd.DataFrame, limit: int = 3) -> str:
     return ", ".join(frame.index[:limit]) if len(frame) else C.NOTHING
+
+
+def cards_html(cards: list[Card]) -> str:
+    """All four cards inside one grid.
+
+    They must be a single grid rather than one markdown block per Streamlit
+    column: `height: 100%` resolves against the parent, and a Streamlit column
+    wrapper has no definite height, so per-column cards take their natural
+    height and whichever card's text happens to wrap stands proud of the row.
+    A grid with stretched items makes every card as tall as the tallest.
+    """
+    cells = "".join(
+        f"<div class='cockpit-card' style='--accent:{html.escape(card.accent)}'>"
+        f"<div class='cockpit-eyebrow'>{html.escape(card.eyebrow)}</div>"
+        f"<div class='value'>{html.escape(card.value)}</div>"
+        f"<div class='note'>{html.escape(card.note)}</div>"
+        "</div>"
+        for card in cards)
+    return f"<div class='cockpit-cards'>{cells}</div>"
 
 
 def headline_cards(snap: pd.DataFrame, rank_window: str = "medium") -> list[Card]:

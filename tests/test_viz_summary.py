@@ -51,6 +51,25 @@ def test_noise_card_lists_mixed_sectors():
     assert "IT" in summary.headline_cards(snap)[3].value
 
 
+def test_cards_html_is_one_grid_so_every_card_shares_a_height():
+    """Cards must live in a single grid container. One markdown block per
+    Streamlit column gives each card its natural height, so whichever card's
+    text wraps ends up taller than the rest."""
+    snap = _snap([_row("IT", 102.0, 101.0, "Leading")])
+    markup = summary.cards_html(summary.headline_cards(snap))
+    assert markup.count("cockpit-cards") == 1
+    assert markup.count("cockpit-card'") == 4
+    assert markup.startswith("<div class='cockpit-cards'>")
+    assert markup.endswith("</div>")
+
+
+def test_cards_html_escapes_its_content():
+    cards = [summary.Card("EYEBROW", "<script>x</script>", "note & more", "#fff")]
+    markup = summary.cards_html(cards)
+    assert "<script>" not in markup
+    assert "&amp;" in markup
+
+
 def test_empty_snapshot_still_returns_four_cards():
     snap = pd.DataFrame(columns=["ratio_medium", "mom_medium",
                                  "quadrant_medium", "mixed"])
