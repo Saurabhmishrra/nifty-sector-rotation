@@ -9,8 +9,10 @@ from config import defaults
 from viz import copy as C
 from viz.theme import MONO, PALETTE, QUADRANT_COLOR, fill
 
-_TRAIL_STRONG = 2.2
-_TRAIL_FAINT = 0.8
+# Sixteen trails at full strength is spaghetti, so the resting state is
+# texture: every trail faint. Highlighting one is what makes it readable.
+_TRAIL_WIDTH = {"highlighted": 2.4, "resting": 1.0, "dimmed": 0.7}
+_TRAIL_ALPHA = {"highlighted": 0.85, "resting": 0.22, "dimmed": 0.07}
 
 
 def _bounds(values: pd.Series, floor: float, ceil: float, pad: float):
@@ -70,14 +72,18 @@ def rrg_figure(snap: pd.DataFrame, window: str,
     for name, frame in (trails or {}).items():
         if frame.empty:
             continue
-        strong = highlight is None or name == highlight
+        if highlight is None:
+            state = "resting"
+        else:
+            state = "highlighted" if name == highlight else "dimmed"
         quadrant = quadrants.get(name, "N/A") if name in quadrants.index else "N/A"
         color = QUADRANT_COLOR.get(quadrant, PALETTE["neutral"])
         fig.add_trace(go.Scatter(
+            # linear, not spline: a spline overshoots between noisy weekly
+            # points and invents loops the sector never traded through.
             x=frame["ratio"], y=frame["mom"], mode="lines", name=f"trail-{name}",
-            line=dict(color=fill(color, 0.55 if strong else 0.18),
-                      width=_TRAIL_STRONG if strong else _TRAIL_FAINT,
-                      shape="spline"),
+            line=dict(color=fill(color, _TRAIL_ALPHA[state]),
+                      width=_TRAIL_WIDTH[state], shape="linear"),
             hoverinfo="skip", showlegend=False))
 
     face, edge = [], []
@@ -103,17 +109,22 @@ def rrg_figure(snap: pd.DataFrame, window: str,
     fig.update_layout(
         height=640, showlegend=False,
         paper_bgcolor=PALETTE["bg"], plot_bgcolor=PALETTE["bg"],
-        margin=dict(t=16, b=64, l=72, r=24),
+        margin=dict(t=46, b=64, l=72, r=24),   # room for the momentum note
         font=dict(family=MONO, color=PALETTE["text_dim"]),
         xaxis=dict(title=dict(
             text=f"{C.AXIS_X.title}<br><span style='font-size:0.78em'>"
                  f"{C.AXIS_X.subtitle}</span>", font=dict(size=12)),
             range=[lo_x, hi_x], gridcolor=PALETTE["grid"],
             zeroline=False, showline=False),
-        yaxis=dict(title=dict(
-            text=f"{C.AXIS_Y.title}<br><span style='font-size:0.78em'>"
-                 f"{C.AXIS_Y.subtitle}</span>", font=dict(size=12)),
-            range=[lo_y, hi_y], gridcolor=PALETTE["grid"],
-            zeroline=False, showline=False),
+        # The y subtitle is NOT put in the axis title: Plotly rotates it 90°
+        # and a rotated sentence is unreadable. It goes above the axis instead.
+        yaxis=dict(title=dict(text=C.AXIS_Y.title, font=dict(size=12)),
+                   range=[lo_y, hi_y], gridcolor=PALETTE["grid"],
+                   zeroline=False, showline=False),
         hoverlabel=dict(font_family=MONO))
+
+    fig.add_annotation(
+        xref="paper", yref="paper", x=0, y=1.045, xanchor="left",
+        text=C.AXIS_Y.subtitle, showarrow=False,
+        font=dict(family=MONO, size=11, color=PALETTE["text_dim"]))
     return fig

@@ -59,6 +59,19 @@ def test_trails_are_drawn_only_when_supplied():
     assert any(t.mode == "lines" for t in with_trail.data)
 
 
+def test_trails_rest_faint_so_sixteen_of_them_are_texture_not_spaghetti():
+    """With nothing highlighted every trail must be faint. Drawing them all
+    strong is what turns a 16-sector map into spaghetti."""
+    fig = rrg_chart.rrg_figure(_snap(), "medium",
+                               trails={"IT": _trail(), "METAL": _trail()})
+    lines = [t for t in fig.data if t.mode == "lines"]
+    assert lines
+    for trace in lines:
+        assert trace.line.width <= 1.0
+        alpha = float(trace.line.color.rsplit(",", 1)[1].rstrip(")"))
+        assert alpha <= 0.25
+
+
 def test_highlight_dims_the_others():
     fig = rrg_chart.rrg_figure(_snap(), "medium",
                                trails={"IT": _trail(), "METAL": _trail()},
@@ -71,6 +84,15 @@ def test_axis_titles_explain_the_centerline():
     fig = rrg_chart.rrg_figure(_snap(), "medium")
     assert "100" in fig.layout.xaxis.title.text
     assert "MOMENTUM" in fig.layout.yaxis.title.text
+
+
+def test_momentum_explanation_is_horizontal_not_a_rotated_axis_title():
+    """Plotly rotates y-axis titles 90°, and a rotated sentence is unreadable,
+    so the explanation must live in an annotation instead."""
+    fig = rrg_chart.rrg_figure(_snap(), "medium")
+    assert "strength building" not in fig.layout.yaxis.title.text
+    notes = [a.text for a in fig.layout.annotations]
+    assert any("strength building" in n for n in notes)
 
 
 def test_axes_always_span_the_centerline():

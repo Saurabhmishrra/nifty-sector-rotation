@@ -50,20 +50,39 @@ def _scored():
         index=["INFY"])
 
 
-def test_sector_view_columns_and_rounding(app_module):
-    view = app_module.sector_view(_snap())
-    assert list(view.columns) == ["RS-Ratio 10d", "RS-Ratio 21d", "RS-Ratio 63d",
-                                  "RS-Mom 21d", "Quadrant", "Direction", "Mixed"]
-    assert view.loc["IT", "RS-Ratio 21d"] == 102.0
+# Table shaping moved to viz/tables.py — see tests/test_viz_tables.py.
 
 
-def test_stock_view_columns(app_module):
-    view = app_module.stock_view(_scored())
-    assert list(view.columns) == ["Score", "RS vs sector", "Mom vs sector",
-                                  "RS vs mkt", "CMF", "Deliv Δpp", "Flag",
-                                  "Score mode", "Price as of", "Delivery as of",
-                                  "Rationale"]
-    assert view.loc["INFY", "Flag"] == "CONFIRMED"
+def test_freshness_is_current_when_prices_are_todays(app_module):
+    snap = _snap()
+    snap.attrs.update({"as_of": pd.Timestamp.today().normalize(),
+                       "coverage": 16, "universe": 16})
+    text, degraded = app_module.freshness(snap)
+    assert not degraded
+    assert "16/16" in text
+
+
+def test_freshness_degrades_on_incomplete_coverage(app_module):
+    """A partial universe is a data problem, not a smaller market."""
+    snap = _snap()
+    snap.attrs.update({"as_of": pd.Timestamp.today().normalize(),
+                       "coverage": 12, "universe": 16})
+    _, degraded = app_module.freshness(snap)
+    assert degraded
+
+
+def test_freshness_degrades_when_prices_are_old(app_module):
+    snap = _snap()
+    snap.attrs.update({"as_of": pd.Timestamp.today().normalize() - pd.Timedelta(days=30),
+                       "coverage": 16, "universe": 16})
+    text, degraded = app_module.freshness(snap)
+    assert degraded
+    assert text.startswith("STALE")
+
+
+def test_freshness_degrades_when_as_of_is_missing(app_module):
+    _, degraded = app_module.freshness(_snap())
+    assert degraded
 
 
 def test_code_version_tracks_the_modules_that_build_cached_frames(app_module, tmp_path):
@@ -92,7 +111,7 @@ def test_code_version_tracks_the_modules_that_build_cached_frames(app_module, tm
 def test_cached_wrappers_take_the_code_version(app_module):
     """The fingerprint must actually reach the cache key, not just exist."""
     import inspect
-    for fn in (app_module._scan, app_module._drill):
+    for fn in (app_module._scan, app_module._drill, app_module._trails):
         wrapped = getattr(fn, "__wrapped__", fn)
         assert "code_version" in inspect.signature(wrapped).parameters, (
             f"{wrapped.__name__} must take code_version so edits invalidate the cache")

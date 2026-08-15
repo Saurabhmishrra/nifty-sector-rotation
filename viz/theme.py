@@ -45,13 +45,22 @@ def page_css(degraded: bool = False) -> str:
     if degraded:
         degrade = ".stApp { filter: saturate(0.35); }"
     return f"""<style>
-    .stApp {{ background: {PALETTE['bg']}; }}
+    .stApp {{ background: {PALETTE['bg']}; color: {PALETTE['text']}; }}
     .block-container {{ padding-top: 2.5rem; max-width: 1500px; }}
-    h1, h2, h3 {{ font-family: {MONO}; letter-spacing: 0.06em; }}
+    h1 {{
+        font-family: {MONO}; letter-spacing: 0.02em;
+        color: {PALETTE['text']} !important; margin-bottom: 0.1rem;
+    }}
+    h2, h3 {{
+        font-family: {MONO}; letter-spacing: 0.06em;
+        color: {PALETTE['text']} !important;
+    }}
     .cockpit-eyebrow {{
         font-family: {MONO}; font-size: 0.72rem; letter-spacing: 0.18em;
         text-transform: uppercase; color: {PALETTE['text_dim']};
     }}
+    /* the freshness line sits directly under the eyebrow — give it room */
+    .cockpit-eyebrow + div {{ margin-top: 0.4rem; }}
     .cockpit-card {{
         background: {PALETTE['panel']};
         border: 1px solid {PALETTE['grid']};
