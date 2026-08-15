@@ -71,3 +71,35 @@ def test_same_close_entry_is_rejected():
     with pytest.raises(ValueError, match="entry_lag"):
         validate.walk_forward(closes, bench, "medium", 21, 21,
                               entry_lag=0)
+
+
+def test_weekly_resample_keeps_last_close_per_week():
+    closes, bench = _panel()
+    w_closes, w_bench = validate.resample_weekly(closes, bench)
+    # one bar per week, values equal the last daily close of that week
+    assert 70 <= len(w_bench) <= 82          # ~400 bdays = ~80 weeks
+    assert isinstance(w_bench.index, pd.DatetimeIndex)
+    last_week_end = w_bench.index[-1]
+    daily_in_week = bench.loc[bench.index <= last_week_end].iloc[-1]
+    assert w_bench.iloc[-1] == daily_in_week
+    assert list(w_closes.columns) == ["LEAD", "LAG"]
+    assert len(w_closes) == len(w_bench)
+    # no forward-fill: a week's bar must not contain future information
+    assert (w_bench.index <= bench.index[-1]).all()
+
+
+def test_walk_forward_on_weekly_bars_runs_clean():
+    closes, bench = _panel()
+    w_closes, w_bench = validate.resample_weekly(closes, bench)
+    results, skipped = validate.walk_forward(w_closes, w_bench, "weekly", 13, 4)
+    assert not results.empty
+    assert np.isfinite(results["excess"].to_numpy()).all()
+    invested = results[results["status"] == "invested"]
+    assert (invested["basket"] > invested["benchmark"]).all()
+
+
+def test_t_stat():
+    ex = np.array([0.01, 0.02, -0.005, 0.015, 0.0, 0.01])
+    t = validate.t_stat(ex)
+    assert t == pytest.approx(ex.mean() / (ex.std(ddof=1) / np.sqrt(len(ex))))
+    assert np.isnan(validate.t_stat(np.array([0.01])))
