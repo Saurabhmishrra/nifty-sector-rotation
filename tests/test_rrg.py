@@ -83,16 +83,13 @@ def test_snapshot_mixed_flag():
     assert snap.loc["FLIP", "mixed_pair"] == "short/medium"
 
 
-def test_no_look_ahead_truncation_invariance():
-    closes, bench = _synthetic_panel()
-    cut = rrg.rrg_snapshot(closes.iloc[:250], bench.iloc[:250], {"medium": 21})
-    full_early = rrg.rrg_snapshot(closes.iloc[:250], bench.iloc[:250], {"medium": 21})
-    # identical inputs -> identical outputs, and truncating the future must not
-    # change the value computed at the (new) last bar vs a fresh computation.
-    pd.testing.assert_frame_equal(cut, full_early)
-    ratio_series = rrg.rs_ratio(rrg.rs_line(closes["LEAD"], bench), 21)
-    ratio_series_cut = rrg.rs_ratio(rrg.rs_line(closes["LEAD"].iloc[:250], bench.iloc[:250]), 21)
-    assert ratio_series.iloc[249] == pytest.approx(ratio_series_cut.iloc[-1])
+# The no-look-ahead guarantee lives in tests/test_no_lookahead.py.
+#
+# What used to be here compared rrg_snapshot(closes[:250]) against
+# rrg_snapshot(closes[:250]) — a computation against itself, which is true of
+# any function and proved nothing. Verified: injecting a centered rolling
+# window into _zscore100 leaves that assertion passing while failing six tests
+# in the replacement file, including the end-to-end pipeline one.
 
 
 def test_rrg_trail_returns_requested_points_ending_at_now():

@@ -124,7 +124,21 @@ For a ~100 KB single-writer artifact under git, validation plus a clear
 failure screen captures the value; hashing is ceremony this tool does not
 need.
 
+## Later additions
+
+Findings 10 and 11 were folded in after the first pass:
+
+- **10 — the truncation test proved nothing.** It compared
+  `rrg_snapshot(closes[:250])` with itself. Replaced by
+  `tests/test_no_lookahead.py`, which appends an adversarial future and checks
+  every statistic at each cut against a truncated computation, end to end
+  through `sector_drill`. Validated by injecting a centered rolling window:
+  the old assertion still passes, the new file fails six tests.
+- **11 — dependencies were open ranges.** Pinned to the tested versions with a
+  full `requirements-lock.txt`, and a test asserts the pins match the
+  environment the suite actually runs in.
+
 ## Out of scope
 
-- Findings 10 (truncation test), 11 (dependency pinning), 12 (git identity).
+- Finding 12 (git identity) — needs a decision before the repo goes public.
 - Any change to RRG, scoring weights, or the growth strip's maths.

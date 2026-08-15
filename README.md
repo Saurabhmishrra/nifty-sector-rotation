@@ -61,7 +61,12 @@ bhavcopies. Later runs reuse the cache under `data/`.
   given date's URL (seen live: the 26-Jun-2026 URL returned 25-Jun data),
   and trusting the filename would double-count that session under a wrong date.
 - All rolling windows are trailing-only and every current ranking enforces one
-  common price `as_of` date. Delivery carries its own `delivery_as_of` date and
+  common price `as_of` date. `tests/test_no_lookahead.py` proves this end to
+  end: it appends a violent future (10x spike, then a 90% crash) and asserts
+  every statistic at bar *k* — RS-Ratio, RS-Momentum, quadrant labels, CMF,
+  delivery trend, growth, and a full `sector_drill` with an explicit `as_of` —
+  matches a computation truncated at *k*. The test is itself verified by
+  injecting a centered rolling window and confirming it fails. Delivery carries its own `delivery_as_of` date and
   is rejected when stale.
 
 ## Sharing / deployment
