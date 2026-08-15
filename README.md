@@ -17,6 +17,7 @@ Plan: `docs/superpowers/plans/2026-08-11-sector-rotation-scanner.md`
 
 ## Usage
 
+    ./scripts/eod.sh                             # daily: refresh + publish + push (see DEPLOY.md)
     venv/bin/python cli.py scan                  # rank the sectors vs Nifty 500
     venv/bin/python cli.py scan --refresh        # force refetch (daily EOD run)
     venv/bin/python cli.py scan --drill-leading  # + top stocks in each Leading sector
@@ -61,6 +62,12 @@ bhavcopies. Later runs reuse the cache under `data/`.
 - All rolling windows are trailing-only and every current ranking enforces one
   common price `as_of` date. Delivery carries its own `delivery_as_of` date and
   is rejected when stale.
+
+## Sharing / deployment
+
+See [DEPLOY.md](DEPLOY.md): the app deploys to Streamlit Community Cloud in a
+read-only mode (`SR_DEPLOYED=1`) that serves the precomputed `publish/`
+bundle your Mac pushes daily — the cloud never fetches from NSE.
 
 ## Reading the dashboard
 
