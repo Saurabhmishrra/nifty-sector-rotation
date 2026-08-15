@@ -12,6 +12,7 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from config import defaults
@@ -71,11 +72,50 @@ def write_bundle(root: Path, scan: pd.DataFrame,
     os.replace(staging, root)
 
 
+_REQUIRED_MANIFEST_KEYS = ("schema", "generated_at", "as_of", "sectors")
+
+
 def read_manifest(root: Path) -> dict:
+    """Read and validate the manifest.
+
+    A published bundle is data this app trusts completely, so it is checked
+    before it is believed: an unreadable or wrong-shaped manifest must produce
+    a clear failure, not a Plotly traceback three layers down.
+    """
     path = Path(root) / _MANIFEST
     if not path.exists():
         raise FileNotFoundError(path)
-    return json.loads(path.read_text())
+    try:
+        manifest = json.loads(path.read_text())
+    except json.JSONDecodeError as exc:
+        raise BundleInvalid(f"manifest is not valid JSON: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise BundleInvalid("manifest is not an object")
+    for key in _REQUIRED_MANIFEST_KEYS:
+        if key not in manifest:
+            raise BundleInvalid(f"manifest is missing '{key}'")
+    if manifest["schema"] != defaults.BUNDLE_SCHEMA:
+        raise BundleInvalid(
+            f"bundle schema {manifest['schema']} is not the expected "
+            f"{defaults.BUNDLE_SCHEMA}")
+    unknown = [s for s in manifest["sectors"] if s not in defaults.SECTORS]
+    if unknown:
+        raise BundleInvalid(f"manifest lists unknown sector(s): {unknown}")
+    return manifest
+
+
+_REQUIRED_SCAN_COLUMNS = ("mixed",)
+
+
+def _validate_frame(frame: pd.DataFrame, required: tuple[str, ...],
+                    what: str) -> pd.DataFrame:
+    missing = [c for c in required if c not in frame.columns]
+    if missing:
+        raise BundleInvalid(f"{what} is missing column(s): {missing}")
+    numeric = frame.select_dtypes(include="number")
+    if len(numeric.columns) and not np.isfinite(numeric.to_numpy()).all():
+        raise BundleInvalid(f"{what} contains non-finite values")
+    return frame
 
 
 def _attach_attrs(frame: pd.DataFrame, manifest: dict) -> pd.DataFrame:
@@ -89,8 +129,18 @@ def _attach_attrs(frame: pd.DataFrame, manifest: dict) -> pd.DataFrame:
 
 
 def read_scan(root: Path) -> pd.DataFrame:
-    frame = pd.read_csv(Path(root) / "scan.csv", index_col=0)
-    return _attach_attrs(frame, read_manifest(root))
+    manifest = read_manifest(root)
+    path = Path(root) / "scan.csv"
+    if not path.exists():
+        raise BundleInvalid("bundle has no scan.csv")
+    try:
+        frame = pd.read_csv(path, index_col=0)
+    except Exception as exc:                       # noqa: BLE001
+        raise BundleInvalid(f"scan.csv is unreadable: {exc}") from exc
+    rank = defaults.RANK_WINDOW
+    required = (f"ratio_{rank}", f"mom_{rank}", f"quadrant_{rank}") + _REQUIRED_SCAN_COLUMNS
+    _validate_frame(frame, required, "scan.csv")
+    return _attach_attrs(frame, manifest)
 
 
 def read_trails(root: Path, window: str) -> dict[str, pd.DataFrame]:

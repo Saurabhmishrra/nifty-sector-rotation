@@ -280,3 +280,67 @@ def test_quarantined_file_is_not_re_read_as_valid():
     panel = nse.delivery_panel(days=1, getter=refuse, today=target)
     assert panel.empty                              # not served as 10-Aug
     assert (nse.BHAV_DIR / f"{name}.missing").exists()
+
+
+# --- review finding 6: a block must not be confused with absence ---
+
+class _Resp:
+    def __init__(self, status, headers=None, content=b"ok"):
+        self.status_code = status
+        self.headers = headers or {}
+        self.content = content
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            import requests
+            raise requests.HTTPError(f"{self.status_code}")
+
+
+def test_rate_limit_raises_its_own_error_not_notfound(monkeypatch):
+    import requests
+    monkeypatch.setattr(nse, "RATE_LIMIT_RETRIES", 1)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: _Resp(429))
+    with pytest.raises(nse.RateLimited):
+        nse.http_get("https://example.test/x.csv")
+
+
+def test_forbidden_is_a_rate_limit_not_a_missing_file(monkeypatch):
+    import requests
+    monkeypatch.setattr(nse, "RATE_LIMIT_RETRIES", 1)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: _Resp(403))
+    with pytest.raises(nse.RateLimited):
+        nse.http_get("https://example.test/x.csv")
+
+
+def test_404_is_still_notfound(monkeypatch):
+    import requests
+    monkeypatch.setattr(requests, "get", lambda *a, **k: _Resp(404))
+    with pytest.raises(nse.NotFound):
+        nse.http_get("https://example.test/x.csv")
+
+
+def test_retry_after_is_honoured(monkeypatch):
+    import requests
+    slept = []
+    monkeypatch.setattr(nse.time, "sleep", lambda s: slept.append(s))
+    monkeypatch.setattr(nse, "RATE_LIMIT_RETRIES", 2)
+    monkeypatch.setattr(requests, "get",
+                        lambda *a, **k: _Resp(429, {"Retry-After": "7"}))
+    with pytest.raises(nse.RateLimited):
+        nse.http_get("https://example.test/x.csv")
+    assert any(s >= 7 for s in slept), f"Retry-After ignored: {slept}"
+
+
+def test_rate_limited_marker_is_not_written_so_the_day_retries(monkeypatch):
+    """A block is temporary. Writing a .missing marker would record the
+    session as a holiday and stop retrying it."""
+    def blocked(url):
+        raise nse.RateLimited(url)
+
+    target = pd.Timestamp("2026-08-10")
+    # The block propagates so the caller can fall back to its cache and say
+    # so; what must NOT happen is a .missing marker recording the session as
+    # a holiday, which would stop the day ever being retried.
+    with pytest.raises(nse.RateLimited):
+        nse.delivery_panel(days=1, getter=blocked, today=target)
+    assert not (nse.BHAV_DIR / "sec_bhavdata_full_10082026.csv.missing").exists()

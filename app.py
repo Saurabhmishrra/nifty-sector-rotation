@@ -163,10 +163,17 @@ def main():
         st.sidebar.caption("Data updates daily after market close (IST).")
         try:
             generated_at = publish_store.read_manifest(PUBLISH_DIR)["generated_at"]
+            snap = _scan_published(generated_at)
         except FileNotFoundError:
             st.error("No published data yet — run scripts/publish.py and push.")
             return
-        snap = _scan_published(generated_at)
+        except publish_store.BundleInvalid as exc:
+            st.error("The published data looks wrong, so nothing is being "
+                     f"shown rather than showing something misleading.\n\n"
+                     f"**Problem:** {exc}")
+            st.caption("Fix: re-run `scripts/publish.py` on the machine that "
+                       "builds the bundle, then commit and push.")
+            return
     else:
         refresh = st.sidebar.button("Refresh data")
         include_delivery = st.sidebar.checkbox("Include delivery %", value=True)

@@ -11,7 +11,7 @@ notes record what reproduced and what did not.
 | # | Claim | Verified? |
 | --- | --- | --- |
 | 1 | Failed drill leaves stale `drill_<SECTOR>.csv`, re-stamped with the new `as_of` | **Reproduced.** Day-1 pick returned with day-2 date |
-| 2 | Backtest can classify a sector from a stale close | **Mechanism reproduced** (injected gap → "Leading" off a 1-day-old close). Reviewer's count of 15 did **not** reproduce (0 on current data) — likely predates the `INDEX_LOOKBACK_BDAYS` 260→300 backfill |
+| 2 | Backtest can classify a sector from a stale close | **Confirmed, and larger than first measured.** Restricting the universe *before* classification (rather than filtering the Leading list after) shows **303 sector-dates** classified without a signal-date close, min coverage 81%. None of them reached the traded basket, so the measured edge is unchanged — which is why an after-the-fact filter reported 0 and understated the problem |
 | 3 | Truncated bhavcopy → thin cohort → perfect score | **Reproduced.** Worst-on-every-axis lone survivor scores 1.000 |
 | 4 | Poisoned cache file skipped forever | **Reproduced exactly.** `sec_bhavdata_full_26062026.csv` holds 25-Jun; 90 files → 89 sessions; no marker |
 | 5 | Writers not concurrency-safe | **Confirmed by inspection.** Yahoo writes final path directly; NSE `.tmp` name is fixed per target; bare `marker.unlink()` |
@@ -37,10 +37,17 @@ sub-millisecond window, and the previous bundle is recoverable from git. A
 true two-phase directory swap is not worth the complexity for a
 single-writer, git-versioned artifact.
 
-### 2. The backtest requires a signal-date close
+### 2. The backtest restricts the universe before classifying
 
-`walk_forward` drops any selected sector without a finite close **exactly at
-`t`**, and additionally enforces the production rule — the sector's last close
+`walk_forward` restricts the universe to sectors with a finite close **exactly
+at `t`** *before* calling `rrg_snapshot`, rather than filtering the Leading
+list afterwards. Both approaches select the same basket, but pre-restriction
+means the snapshot itself never contains a classification built on a stale
+bar — nothing downstream can read one and trust it. It also measures the true
+scale: 303 sector-dates, where post-filtering reported 0 because it only
+inspected sectors that had already been labelled Leading.
+
+`walk_forward` also drops any selected sector without a finite close at `t`, and additionally enforces the production rule — the sector's last close
 may lag `t` by no more than `MAX_PRICE_LAG_BDAYS`. Each rebalance records
 `n_signals`, `n_selected` and `n_dropped_stale`, so coverage is visible rather
 than assumed. Dropping to an empty basket is a cash period, not a silent skip.

@@ -137,3 +137,65 @@ def test_a_failed_write_leaves_the_previous_bundle_intact(tmp_path):
         ps.write_bundle(tmp_path, boom, {"medium": {}}, {"IT": _drill()})
     assert not ps.read_drill(tmp_path, "IT").empty     # old bundle still readable
     assert ps.read_manifest(tmp_path)["sectors"] == ["IT"]
+
+
+# --- review finding 9: a malformed bundle must fail loudly, not poison ---
+
+def test_invalid_json_manifest_raises_bundle_invalid(tmp_path):
+    _write(tmp_path)
+    (tmp_path / "manifest.json").write_text("{not json")
+    with pytest.raises(ps.BundleInvalid, match="manifest"):
+        ps.read_manifest(tmp_path)
+
+
+def test_missing_manifest_key_raises_bundle_invalid(tmp_path):
+    _write(tmp_path)
+    import json
+    m = json.loads((tmp_path / "manifest.json").read_text())
+    del m["generated_at"]
+    (tmp_path / "manifest.json").write_text(json.dumps(m))
+    with pytest.raises(ps.BundleInvalid, match="generated_at"):
+        ps.read_manifest(tmp_path)
+
+
+def test_unknown_schema_version_raises(tmp_path):
+    _write(tmp_path)
+    import json
+    m = json.loads((tmp_path / "manifest.json").read_text())
+    m["schema"] = 99
+    (tmp_path / "manifest.json").write_text(json.dumps(m))
+    with pytest.raises(ps.BundleInvalid, match="schema"):
+        ps.read_manifest(tmp_path)
+
+
+def test_unknown_sector_name_is_rejected(tmp_path):
+    _write(tmp_path)
+    import json
+    m = json.loads((tmp_path / "manifest.json").read_text())
+    m["sectors"] = ["IT", "NOT_A_SECTOR"]
+    (tmp_path / "manifest.json").write_text(json.dumps(m))
+    with pytest.raises(ps.BundleInvalid, match="sector"):
+        ps.read_manifest(tmp_path)
+
+
+def test_non_finite_values_in_the_scan_are_rejected(tmp_path):
+    _write(tmp_path)
+    scan = pd.read_csv(tmp_path / "scan.csv", index_col=0)
+    scan.loc["IT", "ratio_medium"] = float("inf")
+    scan.to_csv(tmp_path / "scan.csv")
+    with pytest.raises(ps.BundleInvalid, match="finite"):
+        ps.read_scan(tmp_path)
+
+
+def test_scan_missing_a_required_column_is_rejected(tmp_path):
+    _write(tmp_path)
+    scan = pd.read_csv(tmp_path / "scan.csv", index_col=0)
+    scan.drop(columns=["quadrant_medium"]).to_csv(tmp_path / "scan.csv")
+    with pytest.raises(ps.BundleInvalid, match="column"):
+        ps.read_scan(tmp_path)
+
+
+def test_a_valid_bundle_still_reads(tmp_path):
+    _write(tmp_path)
+    assert not ps.read_scan(tmp_path).empty
+    assert ps.read_manifest(tmp_path)["schema"] == 1

@@ -15,7 +15,8 @@ from config.defaults import (BHAV_DIR, CONSTITUENTS_DIR,
                              EQUITY_LOOKBACK_BDAYS, FETCH_SLEEP, HTTP_HEADERS, INDEX_CLOSE_DIR,
                              INDEX_FETCH_SLEEP, INDEX_LOOKBACK_BDAYS,
                              INDEX_NAMES_BY_SYMBOL, MIN_BHAV_ROWS,
-                             MISSING_MARKER_TTL_HOURS,
+                             MISSING_MARKER_TTL_HOURS, RATE_LIMIT_BASE_SLEEP,
+                             RATE_LIMIT_MAX_SLEEP, RATE_LIMIT_RETRIES,
                              NSE_BHAV_URL, NSE_FETCH_RETRIES,
                              NSE_INDEX_CLOSE_URL, NSE_INDEX_URL,
                              NSE_RETRY_SLEEP, REQUEST_TIMEOUT, SECTORS)
@@ -25,23 +26,62 @@ class NotFound(Exception):
     """NSE returned 404 (usually a market holiday)."""
 
 
+class RateLimited(Exception):
+    """NSE blocked or throttled us (403/429/timeout).
+
+    Distinct from NotFound: absence is a fact about the market, a block is a
+    fact about us. Recording a block as a holiday would stop the day ever
+    being retried.
+    """
+
+
 class NoConstituentSnapshot(Exception):
     """No point-in-time constituent snapshot exists on or before a date."""
+
+
+def _backoff(attempt: int, retry_after: str | None, url: str) -> float:
+    """Honour Retry-After, otherwise exponential with jitter.
+
+    Jitter matters because every sector refresh hits the same host in a burst;
+    without it, retries re-synchronise and hammer NSE in lockstep.
+    """
+    if retry_after:
+        try:
+            return min(float(retry_after), RATE_LIMIT_MAX_SLEEP)
+        except ValueError:
+            pass
+    base = min(RATE_LIMIT_BASE_SLEEP * (2 ** attempt), RATE_LIMIT_MAX_SLEEP)
+    # Deterministic per-URL jitter: no RNG state, but bursts still spread out.
+    jitter = (hash(url) % 1000) / 1000.0 * base * 0.25
+    return base + jitter
 
 
 def http_get(url: str) -> bytes:
     import requests
 
     last_error = None
-    for attempt in range(NSE_FETCH_RETRIES):
+    for attempt in range(max(NSE_FETCH_RETRIES, RATE_LIMIT_RETRIES)):
         try:
             resp = requests.get(url, headers=HTTP_HEADERS, timeout=REQUEST_TIMEOUT)
             if resp.status_code == 404:
                 raise NotFound(url)
+            if resp.status_code in (403, 429) or resp.status_code >= 500:
+                last_error = RateLimited(f"{resp.status_code} for {url}")
+                if attempt + 1 < RATE_LIMIT_RETRIES:
+                    time.sleep(_backoff(attempt,
+                                        resp.headers.get("Retry-After"), url))
+                    continue
+                raise last_error
             resp.raise_for_status()
             return resp.content
-        except NotFound:
+        except (NotFound, RateLimited):
             raise
+        except requests.Timeout as exc:
+            last_error = RateLimited(f"timeout for {url}: {exc}")
+            if attempt + 1 < RATE_LIMIT_RETRIES:
+                time.sleep(_backoff(attempt, None, url))
+                continue
+            raise last_error
         except requests.RequestException as exc:
             last_error = exc
             if attempt + 1 < NSE_FETCH_RETRIES:
@@ -265,6 +305,9 @@ def delivery_panel(*, days: int | None = None, refresh_today: bool = False,
                     continue
                 _atomic_write(path, content)
                 marker.unlink(missing_ok=True)
+            except RateLimited:
+                # Temporary: no marker, so the day is retried next run.
+                raise
             except NotFound:
                 marker.parent.mkdir(parents=True, exist_ok=True)
                 marker.touch()
