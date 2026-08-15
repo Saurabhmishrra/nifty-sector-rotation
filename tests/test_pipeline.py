@@ -216,6 +216,19 @@ def test_sector_trails_one_frame_per_sector():
         assert len(frame) <= 4
 
 
+def test_sector_trails_skip_a_series_with_a_recent_session_gap():
+    panel = _sector_panel()
+    metal = defaults.SECTORS["METAL"][0]
+    panel.loc[panel.index[-20], metal] = np.nan
+
+    def fake_panel(symbols, *, refresh=False):
+        return panel[[s for s in symbols if s in panel.columns]]
+
+    trails = pipeline.sector_trails(points=4, panel_fn=fake_panel)
+    assert "IT" in trails
+    assert "METAL" not in trails
+
+
 def _growth_panel(n=300):
     """Multiplicative drift, unlike _sector_panel whose quadratic term turns
     prices negative at large t — fine for RRG z-scores, meaningless for the

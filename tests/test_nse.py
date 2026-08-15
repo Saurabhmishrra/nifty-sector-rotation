@@ -339,6 +339,39 @@ def test_quarantined_file_is_not_re_read_as_valid():
     assert (nse.BHAV_DIR / f"{name}.missing").exists()
 
 
+def test_failed_refresh_keeps_a_valid_bhav_cache():
+    target = pd.Timestamp("2026-08-10")
+    name = "sec_bhavdata_full_10082026.csv"
+    nse.BHAV_DIR.mkdir(parents=True, exist_ok=True)
+    good = _bhav([_eq("AAA"), _eq("BBB")])
+    (nse.BHAV_DIR / name).write_bytes(good)
+    wrong_date = _bhav([_eq("AAA", date="09-Aug-2026")])
+
+    panel = nse.delivery_panel(
+        days=1, refresh_today=True, getter=lambda url: wrong_date,
+        today=target)
+
+    assert panel.index[-1] == target
+    assert (nse.BHAV_DIR / name).read_bytes() == good
+    assert not (nse.BHAV_DIR / f"{name}.missing").exists()
+
+
+def test_failed_refresh_keeps_a_valid_index_cache():
+    target = pd.Timestamp("2026-08-10")
+    name = "ind_close_all_10082026.csv"
+    nse.INDEX_CLOSE_DIR.mkdir(parents=True, exist_ok=True)
+    good = _index_close_csv(target)
+    (nse.INDEX_CLOSE_DIR / name).write_bytes(good)
+
+    panel = nse.index_close_panel(
+        ["^CRSLDX", "NIFTY_HEALTHCARE.NS"], days=1, refresh=True,
+        getter=lambda url: _index_close_csv("2026-08-09"), today=target)
+
+    assert panel.loc[target, "^CRSLDX"] == pytest.approx(101.0)
+    assert (nse.INDEX_CLOSE_DIR / name).read_bytes() == good
+    assert not (nse.INDEX_CLOSE_DIR / f"{name}.missing").exists()
+
+
 # --- review finding 6: a block must not be confused with absence ---
 
 class _Resp:

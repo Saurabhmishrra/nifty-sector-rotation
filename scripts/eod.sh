@@ -9,6 +9,8 @@ git add publish
 if git diff --cached --quiet -- publish; then
     echo "publish bundle unchanged"
 else
-    git commit -m "data: EOD $(date +%F)"
+    # Never sweep unrelated files a developer happened to have staged into the
+    # unattended data commit.
+    git commit --only -m "data: EOD $(date +%F)" -- publish
 fi
 git push

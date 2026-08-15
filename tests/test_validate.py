@@ -161,3 +161,18 @@ def test_a_fully_priced_rebalance_reports_full_coverage():
     results, _ = validate.walk_forward(closes, bench, "medium", 21, 21)
     assert (results["signal_coverage"] == 1.0).all()
     assert (results["n_unpriced_signal"] == 0).all()
+
+
+def test_a_recent_history_gap_is_excluded_before_classification():
+    """A signal-date close alone is not enough: rolling-by-observation would
+    otherwise stretch the indicator across a missing session."""
+    closes, bench = _panel()
+    warmup, hold = 3 * 21 + 10, 21
+    signal_date = bench.index[warmup]
+    closes.loc[bench.index[warmup - 10], "LEAD"] = np.nan
+
+    results, _ = validate.walk_forward(closes, bench, "medium", 21, hold)
+    first = results[results["date"] == signal_date].iloc[0]
+    assert "LEAD" not in str(first.get("held", ""))
+    assert first["n_unpriced_signal"] == 0
+    assert first["n_incomplete_history"] >= 1

@@ -20,15 +20,15 @@ class Axis(NamedTuple):
 
 QUADRANTS: dict[str, Quadrant] = {
     "Leading": Quadrant("Leading", "AHEAD & SPEEDING UP", "Leading",
-                        "Beating the market, and the lead is growing."),
+                        "Relative strength is above its recent norm and improving."),
     "Weakening": Quadrant("Weakening", "AHEAD BUT FADING", "Weakening",
-                          "Still beating the market, but the lead is shrinking."),
+                          "Relative strength is above its recent norm, but fading."),
     "Improving": Quadrant("Improving", "BEHIND BUT TURNING", "Improving",
-                          "Still behind the market, but closing the gap."),
+                          "Relative strength is below its recent norm, but turning up."),
     "Lagging": Quadrant("Lagging", "BEHIND & SLIPPING", "Lagging",
-                        "Behind the market and losing more ground."),
+                        "Relative strength is below its recent norm and weakening."),
     "Neutral": Quadrant("Neutral", "MOVING WITH THE MARKET", "Neutral",
-                        "Too close to the market to call either way."),
+                        "Too close to its recent relative-strength norm to call."),
     "N/A": Quadrant("N/A", "NOT ENOUGH HISTORY", "N/A",
                     "Not enough price history to place this yet."),
 }
@@ -39,7 +39,7 @@ def quadrant_copy(name: str) -> Quadrant:
 
 
 AXIS_X = Axis("RELATIVE STRENGTH  →",
-              "100 = moving with the market  ·  right = ahead")
+              "100 = recent relative-strength norm vs market  ·  right = above it")
 AXIS_Y = Axis("MOMENTUM  ↑",
               "above 100 = strength building")
 
@@ -54,14 +54,14 @@ FRESHNESS_OK = "Prices as of {date}  ·  coverage {coverage}"
 FRESHNESS_LAGGING = "Prices as of {date} — a session behind  ·  coverage {coverage}"
 FRESHNESS_STALE = "STALE — prices as of {date}  ·  coverage {coverage}"
 
-GROWTH_HEADING = "How much each sector actually gained"
-GROWTH_BLURB = ("Plain returns against the market — not a signal, just what "
-                "has been working. Positive means it beat the Nifty 500 over "
-                "that stretch.")
+GROWTH_HEADING = "How much each sector beat the market by"
+GROWTH_BLURB = ("Excess return versus the Nifty 500 — not the sector's total "
+                "return and not a signal. Positive means the sector did better "
+                "over that stretch.")
 HORIZON_LABELS = {"1M": "1 month", "3M": "3 months",
                   "6M": "6 months", "12M": "12 months"}
 
-HEADLINE_FASTEST = "FASTEST RIGHT NOW"
+HEADLINE_FASTEST = "STRONGEST RELATIVE TREND"
 HEADLINE_ROTATING_IN = "ROTATING IN"
 HEADLINE_LOSING_STEAM = "LOSING STEAM"
 HEADLINE_NOISE = "TREAT AS NOISE"
@@ -91,13 +91,13 @@ def rank_phrase(rank: float) -> str:
         return "Strongest in sector"
     if rank >= 0.80:
         return "Top 20%"
-    if rank >= 0.60:
+    if rank >= 2 / 3:
         return "Upper third"
-    if rank >= 0.40:
-        return "Middle"
+    if rank >= 1 / 3:
+        return "Middle third"
     if rank >= 0.20:
         return "Lower third"
-    return "Weakest in sector"
+    return "Bottom 20%"
 
 
 def moneyflow_phrase(flag: str) -> str:
@@ -105,8 +105,8 @@ def moneyflow_phrase(flag: str) -> str:
     means rather than printing both raw inputs next to their own summary."""
     return {
         "CONFIRMED": "Buying confirmed",
-        "PARTIAL": "Mixed signals",
-        "WEAK": "No buying",
+        "PARTIAL": "Mixed confirmation",
+        "WEAK": "Buying not confirmed",
         "N/A": "No delivery data",
     }.get(flag, flag)
 

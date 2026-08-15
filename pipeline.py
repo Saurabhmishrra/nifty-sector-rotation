@@ -263,7 +263,11 @@ def sector_trails(*, window: str | None = None, points: int = 6,
     for name, sym in sector_syms.items():
         if sym not in panel.columns:
             continue
-        rs = rrg.rs_line(panel[sym].dropna(), bench)
+        series = panel[sym].dropna()
+        trail_history = _rrg_history(w) + max(0, points - 1) * 5
+        if not _covers_recent_sessions(series, bench, trail_history):
+            continue
+        rs = rrg.rs_line(series, bench)
         trail = rrg.rrg_trail(rs, w, points=points)
         if not trail.empty:
             trails[name] = trail

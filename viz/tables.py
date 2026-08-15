@@ -34,7 +34,7 @@ def sector_table(snap: pd.DataFrame, rank_window: str = "medium"):
     import streamlit as st
     config = {
         "Strength": st.column_config.ProgressColumn(
-            "Strength", help="100 = moving with the market",
+            "Strength", help="100 = its recent relative-strength norm",
             format="%.2f", min_value=lo, max_value=hi),
     }
     return frame, config

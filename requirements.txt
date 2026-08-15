@@ -1,4 +1,4 @@
-# Pinned to the versions this repo's 178 tests actually pass against.
+# Pinned to the versions this repo's test suite actually passes against.
 #
 # An unattended Streamlit Cloud rebuild installs from this file, so an open
 # range let a new pandas/streamlit/yfinance release change behaviour with no

@@ -288,17 +288,18 @@ def delivery_panel(*, days: int | None = None, refresh_today: bool = False,
         marker = BHAV_DIR / f"{name}.missing"
         retry_recent = _retry_recent(date, dates, refresh_today)
         marker_expired = marker.exists() and _marker_expired(marker)
-        if marker.exists() and not retry_recent and not marker_expired:
+        if (marker.exists() and not path.exists()
+                and not retry_recent and not marker_expired):
             continue
-        need_fetch = not path.exists() or (refresh_today and date == dates[-1])
-        if path.exists() and not need_fetch:
+        session, deliv = None, None
+        if path.exists():
             try:
                 session, deliv = _parse_bhav(path.read_bytes())
             except ValueError as exc:
                 # A cached file that no longer validates is poison, not data.
                 print(f"warning: quarantining invalid {name}: {exc}")
                 _quarantine(path, marker)
-                session, need_fetch = None, True
+                session, deliv = None, None
             else:
                 if session != date:
                     # Previously this fell through to `continue` with no
@@ -307,37 +308,41 @@ def delivery_panel(*, days: int | None = None, refresh_today: bool = False,
                     print(f"warning: quarantining {name}: contains "
                           f"{session.date()}")
                     _quarantine(path, marker)
-                    need_fetch = True
+                    session, deliv = None, None
                 elif marker.exists():
                     marker.unlink(missing_ok=True)
+        need_fetch = session is None or (refresh_today and date == dates[-1])
         if need_fetch:
             try:
                 content = getter(NSE_BHAV_URL.format(ddmmyyyy=date.strftime("%d%m%Y")))
-                session, deliv = _parse_bhav(content)
-                if session != date:
-                    marker.parent.mkdir(parents=True, exist_ok=True)
-                    marker.touch()
-                    continue
-                if len(deliv) < MIN_BHAV_ROWS:
-                    print(f"warning: {name} has only {len(deliv)} EQ rows, "
+                fetched_session, fetched_deliv = _parse_bhav(content)
+                if fetched_session != date:
+                    if session is None:
+                        marker.parent.mkdir(parents=True, exist_ok=True)
+                        marker.touch()
+                elif len(fetched_deliv) < MIN_BHAV_ROWS:
+                    print(f"warning: {name} has only {len(fetched_deliv)} EQ rows, "
                           f"refusing to cache a truncated payload")
-                    marker.parent.mkdir(parents=True, exist_ok=True)
-                    marker.touch()
-                    continue
-                _atomic_write(path, content)
-                marker.unlink(missing_ok=True)
+                    if session is None:
+                        marker.parent.mkdir(parents=True, exist_ok=True)
+                        marker.touch()
+                else:
+                    _atomic_write(path, content)
+                    marker.unlink(missing_ok=True)
+                    session, deliv = fetched_session, fetched_deliv
             except RateLimited:
                 # Temporary: no marker, so the day is retried next run.
-                raise
+                if session is None:
+                    raise
             except NotFound:
-                marker.parent.mkdir(parents=True, exist_ok=True)
-                marker.touch()
-                continue
+                if session is None:
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.touch()
             except ValueError as exc:
                 print(f"warning: rejecting invalid payload for {date.date()}: {exc}")
-                marker.parent.mkdir(parents=True, exist_ok=True)
-                marker.touch()
-                continue
+                if session is None:
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.touch()
             finally:
                 time.sleep(FETCH_SLEEP)
         if session is None:
@@ -490,44 +495,49 @@ def index_ohlc_panel(symbols: list[str], *, days: int | None = None,
         marker = INDEX_CLOSE_DIR / f"{name}.missing"
         retry_recent = _retry_recent(date, dates, refresh)
         marker_expired = marker.exists() and _marker_expired(marker)
-        if marker.exists() and not retry_recent and not marker_expired:
+        if (marker.exists() and not path.exists()
+                and not retry_recent and not marker_expired):
             continue
-        need_fetch = not path.exists() or (refresh and date == dates[-1])
-        if path.exists() and not need_fetch:
+        session, frame = None, None
+        if path.exists():
             try:
                 session, frame = _parse_index_close(path.read_bytes())
                 _validate_index_rows(frame, symbols)
             except ValueError as exc:
                 print(f"warning: quarantining invalid {name}: {exc}")
                 _quarantine(path, marker)
-                session, need_fetch = None, True
+                session, frame = None, None
             else:
                 if session != date:
                     print(f"warning: quarantining {name}: contains "
                           f"{session.date()}")
                     _quarantine(path, marker)
-                    need_fetch = True
+                    session, frame = None, None
                 elif marker.exists():
                     marker.unlink(missing_ok=True)
+        need_fetch = session is None or (refresh and date == dates[-1])
         if need_fetch:
             try:
                 content = getter(NSE_INDEX_CLOSE_URL.format(ddmmyyyy=f"{date:%d%m%Y}"))
-                session, frame = _parse_index_close(content)
-                if session != date:
-                    marker.touch()
-                    continue
-                _validate_index_rows(frame, symbols)
-                _atomic_write(path, content)
-                marker.unlink(missing_ok=True)
+                fetched_session, fetched_frame = _parse_index_close(content)
+                if fetched_session != date:
+                    if session is None:
+                        marker.touch()
+                else:
+                    _validate_index_rows(fetched_frame, symbols)
+                    _atomic_write(path, content)
+                    marker.unlink(missing_ok=True)
+                    session, frame = fetched_session, fetched_frame
             except RateLimited:
-                raise
+                if session is None:
+                    raise
             except NotFound:
-                marker.touch()
-                continue
+                if session is None:
+                    marker.touch()
             except ValueError as exc:
                 print(f"warning: rejecting invalid {name}: {exc}")
-                marker.touch()
-                continue
+                if session is None:
+                    marker.touch()
             finally:
                 time.sleep(INDEX_FETCH_SLEEP)
         if session is None:

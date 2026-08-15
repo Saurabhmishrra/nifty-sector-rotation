@@ -72,14 +72,19 @@ def walk_forward(closes: pd.DataFrame, bench: pd.Series, window_name: str,
                "no_eligible_universe": 0}
     for t in range(warmup, len(bench) - hold - entry_lag, hold):
         # Restrict the universe BEFORE classifying, not after. rs_line drops
-        # missing observations, so a sector without a close on the signal date
-        # would still be ranked off an older bar; filtering the Leading list
-        # afterwards leaves that stale classification sitting in the snapshot
-        # for any other reader to trust.
+        # missing observations, so either a missing signal close or an interior
+        # source hole silently stretches the rolling window. Both would produce
+        # a classification the live pipeline correctly refuses.
         signal_date = bench.index[t]
         signal_prices = closes.loc[signal_date]
-        eligible = signal_prices[signal_prices.notna()].index
-        n_unpriced_signal = len(closes.columns) - len(eligible)
+        priced_at_signal = signal_prices.notna()
+        required_history = 2 * window + window // 2
+        expected = bench.index[:t + 1][-required_history:]
+        complete_history = closes.reindex(expected).notna().all(axis=0)
+        eligible_mask = priced_at_signal & complete_history
+        eligible = closes.columns[eligible_mask]
+        n_unpriced_signal = int((~priced_at_signal).sum())
+        n_incomplete_history = int((priced_at_signal & ~complete_history).sum())
         if eligible.empty:
             skipped["no_eligible_universe"] += 1
             continue
@@ -89,7 +94,7 @@ def walk_forward(closes: pd.DataFrame, bench: pd.Series, window_name: str,
                                 defaults.RRG_NEUTRAL_BAND)
         leading = snap[snap[f"quadrant_{window_name}"] == "Leading"].index
         n_signals = len(leading)
-        n_dropped = n_unpriced_signal
+        n_dropped = int((~eligible_mask).sum())
         entry = t + entry_lag
         exit_ = entry + hold
         benchmark_return = float(bench.iloc[exit_] / bench.iloc[entry] - 1.0)
@@ -101,6 +106,7 @@ def walk_forward(closes: pd.DataFrame, bench: pd.Series, window_name: str,
                 "exit_date": bench.index[exit_], "n_signals": n_signals,
                 "n_selected": 0, "n_dropped_stale": n_dropped,
                 "n_unpriced_signal": n_unpriced_signal,
+                "n_incomplete_history": n_incomplete_history,
                 "signal_coverage": len(eligible) / len(closes.columns),
                 "n_leading": 0, "basket": 0.0,
                 "benchmark": benchmark_return, "status": "cash",
@@ -121,9 +127,10 @@ def walk_forward(closes: pd.DataFrame, bench: pd.Series, window_name: str,
             "entry_date": bench.index[entry],
             "exit_date": bench.index[exit_],
             "n_signals": n_signals,
-            "n_selected": len(leading),
+            "n_selected": len(tradable),
             "n_dropped_stale": n_dropped,
             "n_unpriced_signal": n_unpriced_signal,
+            "n_incomplete_history": n_incomplete_history,
             "signal_coverage": len(eligible) / len(closes.columns),
             "held": ",".join(map(str, tradable)),
             "n_leading": len(fwd),
@@ -209,8 +216,8 @@ def main():
     print(f"cash rebalances:        {skipped['no_leading']} with no Leading sector")
     print(f"excluded rebalances:    {skipped['no_priced_entry']} with no priced entry, "
           f"{skipped['incomplete_forward']} with an incomplete exit basket")
-    print(f"unpriced at signal:     {skipped['dropped_stale_signals']} sector-dates "
-          f"excluded before classification (no close on the signal date)")
+    print(f"ineligible at signal:   {skipped['dropped_stale_signals']} sector-dates "
+          f"excluded before classification (missing close or recent history)")
     print(f"min signal coverage:    {results['signal_coverage'].min():.0%} "
           f"of the universe priced at a rebalance")
 
