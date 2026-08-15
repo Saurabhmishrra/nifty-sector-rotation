@@ -15,20 +15,34 @@ import streamlit as st
 import pipeline
 import publish_store
 from config import defaults
+from data_layer import atomic
 from viz import copy as C
 from viz import growth as growth_view
 from viz import rrg_chart, summary, tables, theme
 
 PUBLISH_DIR = defaults.PROJECT_ROOT / "publish"
+REFRESH_LOCK = defaults.DATA_DIR / "refresh.lock"
+
+
+def _truthy(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() not in ("", "0", "false", "no")
 
 
 def _deployed() -> bool:
-    """Deploy mode: read the committed publish/ bundle, never fetch.
+    """True unless this environment has explicitly opted into mutation.
 
-    Set SR_DEPLOYED = "1" in the Streamlit Cloud app's Secrets — Community
-    Cloud exposes secrets as environment variables.
+    Read-only is the default. The previous flag failed *open*: with
+    SR_DEPLOYED absent or misspelled, a public app showed the Refresh button
+    and let any visitor trigger NSE traffic and cache writes. Mutation is now
+    opt-in via SR_ALLOW_LOCAL_REFRESH=1, so every unknown environment — a new
+    host, a typo'd secret, a forgotten config — lands in published mode.
+
+    SR_DEPLOYED is still honoured so existing deployments keep working, but it
+    is no longer what makes a deployment safe.
     """
-    return os.environ.get("SR_DEPLOYED", "").strip().lower() not in ("", "0", "false")
+    if _truthy("SR_DEPLOYED"):
+        return True
+    return not _truthy("SR_ALLOW_LOCAL_REFRESH")
 
 # Modules whose code determines the shape of the cached frames.
 _CACHED_SOURCES = (
@@ -158,11 +172,27 @@ def main():
         include_delivery = st.sidebar.checkbox("Include delivery %", value=True)
         code_version = _code_version()
         if refresh:
-            _scan.clear()
-            _drill.clear()
-            _trails.clear()
-            _growth.clear()
-            snap = pipeline.sector_scan(refresh=True, capture_membership=True)
+            # Serialise across sessions, and clear the caches only once the
+            # refresh has actually succeeded: clearing first meant a failed
+            # refresh threw away a perfectly good cached scan.
+            with atomic.refresh_lock(REFRESH_LOCK, blocking=False) as acquired:
+                if not acquired:
+                    st.warning("A refresh is already running in another "
+                               "session — showing the current data.")
+                    snap = _scan(code_version)
+                else:
+                    try:
+                        snap = pipeline.sector_scan(refresh=True,
+                                                    capture_membership=True)
+                    except Exception as exc:            # noqa: BLE001
+                        st.error(f"Refresh failed ({exc}). Showing the last "
+                                 f"good data instead.")
+                        snap = _scan(code_version)
+                    else:
+                        _scan.clear()
+                        _drill.clear()
+                        _trails.clear()
+                        _growth.clear()
         else:
             snap = _scan(code_version)
 

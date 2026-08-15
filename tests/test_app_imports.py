@@ -85,13 +85,29 @@ def test_freshness_degrades_when_as_of_is_missing(app_module):
     assert degraded
 
 
-def test_deployed_reads_env(app_module, monkeypatch):
+def test_unknown_environment_defaults_to_read_only(app_module, monkeypatch):
+    """review finding 8: the old flag failed open — an absent or misspelled
+    secret gave a public app a live Refresh button."""
     monkeypatch.delenv("SR_DEPLOYED", raising=False)
-    assert app_module._deployed() is False
-    monkeypatch.setenv("SR_DEPLOYED", "1")
+    monkeypatch.delenv("SR_ALLOW_LOCAL_REFRESH", raising=False)
     assert app_module._deployed() is True
-    monkeypatch.setenv("SR_DEPLOYED", "0")
+
+    monkeypatch.setenv("SR_DEPLOYEED", "1")          # typo'd secret
+    assert app_module._deployed() is True
+
+
+def test_mutation_is_opt_in(app_module, monkeypatch):
+    monkeypatch.delenv("SR_DEPLOYED", raising=False)
+    monkeypatch.setenv("SR_ALLOW_LOCAL_REFRESH", "1")
     assert app_module._deployed() is False
+    monkeypatch.setenv("SR_ALLOW_LOCAL_REFRESH", "0")
+    assert app_module._deployed() is True
+
+
+def test_legacy_deployed_flag_still_forces_read_only(app_module, monkeypatch):
+    monkeypatch.setenv("SR_DEPLOYED", "1")
+    monkeypatch.setenv("SR_ALLOW_LOCAL_REFRESH", "1")
+    assert app_module._deployed() is True
 
 
 def test_published_readers_take_generated_at_cache_key(app_module):

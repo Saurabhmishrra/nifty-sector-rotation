@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from data_layer import atomic
+
 from config.defaults import (HISTORY_PERIOD, INDEX_NAMES_BY_SYMBOL,
                              LEGACY_OHLC_DIR, OHLC_DIR, YAHOO_FETCH_RETRIES,
                              YAHOO_RETRY_SLEEP)
@@ -73,7 +75,7 @@ def load_ohlc(symbol: str, *, refresh: bool = False,
         if "raw_close" not in df:
             df["raw_close"] = df["close"]
         path.parent.mkdir(parents=True, exist_ok=True)
-        df.to_csv(path)
+        atomic.write_frame(path, df)
         return pd.read_csv(path, index_col=0, parse_dates=True)
     df = None
     last_error = None
@@ -93,7 +95,7 @@ def load_ohlc(symbol: str, *, refresh: bool = False,
             return pd.read_csv(path, index_col=0, parse_dates=True)
         raise NoData(f"{symbol}: {last_error}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(path)
+    atomic.write_frame(path, df)
     # re-read so the first load and every cached load return identical frames
     return pd.read_csv(path, index_col=0, parse_dates=True)
 

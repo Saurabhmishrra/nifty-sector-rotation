@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from data_layer import atomic
 from config.defaults import (BHAV_DIR, CONSTITUENTS_DIR,
                              CONSTITUENTS_HISTORY_DIR,
                              CONSTITUENTS_MAX_AGE_DAYS,
@@ -49,10 +50,9 @@ def http_get(url: str) -> bytes:
 
 
 def _atomic_write(path: Path, content: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_bytes(content)
-    tmp.replace(path)
+    # Unique temp name in the destination directory: a fixed ".tmp" per target
+    # let two concurrent writers clobber each other's partial file.
+    atomic.write_bytes(path, content)
 
 
 def _constituents_from_bytes(content: bytes) -> list[str]:
@@ -395,7 +395,7 @@ def index_ohlc_panel(symbols: list[str], *, days: int | None = None,
                 if not need_fetch:
                     continue
             elif marker.exists():
-                marker.unlink()
+                marker.unlink(missing_ok=True)
         if need_fetch:
             try:
                 content = getter(NSE_INDEX_CLOSE_URL.format(ddmmyyyy=f"{date:%d%m%Y}"))

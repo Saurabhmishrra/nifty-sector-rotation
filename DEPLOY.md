@@ -18,13 +18,15 @@ those. Family always sees the latest EOD scan; the cloud has nothing to break.
    pick the repo, branch `main`, main file `app.py`. Under **Advanced
    settings**, choose **Python 3.11**.
 
-3. **Turn on deploy mode.** In the app's **Settings → Secrets**, add:
+3. **Deploy mode is now the default.** You do not need to set anything for
+   the app to be safe: read-only published mode is what every unconfigured
+   environment gets. Mutation is opt-in via `SR_ALLOW_LOCAL_REFRESH=1`, which
+   you should **never** set on the hosted app.
 
-       SR_DEPLOYED = "1"
-
-   Community Cloud exposes secrets as environment variables; this flag hides
-   the Refresh button and makes the app read `publish/` instead of fetching.
-   Without it the cloud app would try to hit NSE and fail slowly.
+   (`SR_DEPLOYED = "1"` is still honoured if you already set it. It is
+   harmless, but it is no longer what makes the deployment safe — an earlier
+   version failed *open*, so a missing or misspelled secret gave visitors a
+   live Refresh button.)
 
 4. **Share the URL** (something like `https://<app-name>.streamlit.app`).
    It works on phones. The URL is unlisted but not password-protected —
@@ -35,6 +37,10 @@ those. Family always sees the latest EOD scan; the cloud has nothing to break.
 After market close (~19:00 IST), run one command:
 
     ./scripts/eod.sh
+
+To open the dashboard locally *with* the Refresh button, use
+`./scripts/dashboard.sh` — a bare `streamlit run app.py` is read-only by
+design.
 
 That refreshes the NSE caches, rebuilds `publish/`, commits it, and pushes.
 Streamlit Cloud picks up the push automatically within a minute or two.

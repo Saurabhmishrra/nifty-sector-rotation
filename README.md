@@ -22,7 +22,8 @@ Plan: `docs/superpowers/plans/2026-08-11-sector-rotation-scanner.md`
     venv/bin/python cli.py scan --refresh        # force refetch (daily EOD run)
     venv/bin/python cli.py scan --drill-leading  # + top stocks in each Leading sector
     venv/bin/python cli.py drill AUTO --top 10   # drill into one sector
-    venv/bin/streamlit run app.py                # the cockpit (see "Reading the dashboard")
+    ./scripts/dashboard.sh                       # the cockpit, refresh enabled
+    venv/bin/streamlit run app.py                # the cockpit, read-only (safe default)
     venv/bin/python scripts/smoke_live.py        # verify data endpoints
     venv/bin/python scripts/validate.py          # sector walk-forward check
     venv/bin/python scripts/validate_stocks.py METAL  # point-in-time stock check
@@ -65,13 +66,15 @@ bhavcopies. Later runs reuse the cache under `data/`.
 
 ## Sharing / deployment
 
-See [DEPLOY.md](DEPLOY.md): the app deploys to Streamlit Community Cloud in a
-read-only mode (`SR_DEPLOYED=1`) that serves the precomputed `publish/`
-bundle your Mac pushes daily — the cloud never fetches from NSE.
+See [DEPLOY.md](DEPLOY.md): the app deploys to Streamlit Community Cloud
+serving the precomputed `publish/` bundle your Mac pushes daily — the cloud
+never fetches from NSE. Read-only is the **default**, so an unconfigured or
+misconfigured host is safe; mutation is opt-in via `SR_ALLOW_LOCAL_REFRESH=1`,
+which belongs only on your own machine.
 
 ## Reading the dashboard
 
-    venv/bin/streamlit run app.py
+    ./scripts/dashboard.sh
 
 The four cards at the top answer the question in plain English — what is
 fastest, what is rotating in, what is losing steam, and what to ignore. The map
