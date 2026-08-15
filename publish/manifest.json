@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-08-15T08:57:21.190484+00:00",
+  "generated_at": "2026-08-15T09:41:38.127402+00:00",
   "as_of": "2026-08-14 00:00:00",
   "coverage": 16,
   "universe": 16,
@@ -22,5 +22,6 @@
     "PVT_BANK",
     "REALTY"
   ],
-  "unavailable": {}
+  "unavailable": {},
+  "leaders_horizon": "3M"
 }

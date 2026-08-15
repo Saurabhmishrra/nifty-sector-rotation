@@ -159,24 +159,35 @@ Excess return versus the Nifty 500 — not the sector's total return and not a
 signal. Positive means the sector did better over that stretch.
 ```
 
-| Sector | 1 month | 3 months | 6 months | 12 months |
-|---|---:|---:|---:|---:|
-| Realty | −2.7% | **+13.7%** | +6.2% | −4.8% |
-| Consumer Durables | +1.2% | +9.5% | +8.0% | +2.1% |
-| IT | +7.6% | +8.4% | −11.6% | −14.0% |
-| Auto | +7.6% | +7.3% | +5.5% | +18.8% |
-| Media | +3.0% | +6.0% | +9.9% | −6.5% |
-| PSU Banks | +3.1% | +4.1% | −4.4% | +24.1% |
-| Pharma | +0.1% | +2.6% | +19.0% | +16.9% |
-| Banks | −1.7% | +2.3% | −4.9% | +0.4% |
-| Healthcare | −1.5% | +0.1% | +15.7% | +10.5% |
-| Private Banks | −4.0% | −0.3% | −5.7% | −2.1% |
-| Financial Services | −2.9% | −1.3% | −6.5% | −4.1% |
-| Infrastructure | −0.6% | −3.7% | −1.7% | +0.7% |
-| Oil & Gas | −1.5% | −5.2% | −8.2% | −2.1% |
-| Metals | +2.0% | −7.4% | +7.1% | **+35.1%** |
-| Energy | −3.6% | −7.9% | +5.8% | +6.9% |
-| FMCG | −1.1% | −9.5% | −6.2% | −16.3% |
+| Sector | 1 month | 3 months | 6 months | 12 months | Best vs market (3 months) |
+|---|---:|---:|---:|---:|---|
+| Realty | −2.7% | **+13.7%** | +6.2% | −4.8% | LODHA +42%, ANANTRAJ +24%, PRESTIGE +14% |
+| Consumer Durables | +1.2% | +9.5% | +8.0% | +2.1% | KALYANKJIL +68%, DIXON +24%, PGEL +19% |
+| IT | +7.6% | +8.4% | −11.6% | −14.0% | COFORGE +37%, OFSS +26%, MPHASIS +17% |
+| Auto | +7.6% | +7.3% | +5.5% | +18.8% | SONACOMS +33%, EXIDEIND +32%, MOTHERSON +25% |
+| Media | +3.0% | +6.0% | +9.9% | −6.5% | SAREGAMA +22%, NAZARA +14%, PVRINOX +12% |
+| PSU Banks | +3.1% | +4.1% | −4.4% | +24.1% | UNIONBANK +11%, PNB +11%, SBIN +6% |
+| Pharma | +0.1% | +2.6% | +19.0% | +16.9% | GLAND +54%, LAURUSLABS +30%, SAILIFE +28% |
+| Banks | −1.7% | +2.3% | −4.9% | +0.4% | IDFCFIRSTB +22%, FEDERALBNK +20%, UNIONBANK +11% |
+| Healthcare | −1.5% | +0.1% | +15.7% | +10.5% | LAURUSLABS +30%, DIVISLAB +21%, PPLPHARMA +13% |
+| Private Banks | −4.0% | −0.3% | −5.7% | −2.1% | IDFCFIRSTB +22%, FEDERALBNK +20%, INDUSINDBK +10% |
+| Financial Services | −2.9% | −1.3% | −6.5% | −4.1% | CHOLAFIN +18%, SHRIRAMFIN +15%, BAJFINANCE +15% |
+| Infrastructure | −0.6% | −3.7% | −1.7% | +0.7% | MOTHERSON +25%, INDIGO +18%, DLF +13% |
+| Oil & Gas | −1.5% | −5.2% | −8.2% | −2.1% | AEGISLOG +83%, AEGISVOPAK +31%, CHENNPETRO +26% |
+| Metals | +2.0% | −7.4% | +7.1% | **+35.1%** | WELCORP +38%, ADANIENT +7%, LLOYDSME +6% |
+| Energy | −3.6% | −7.9% | +5.8% | +6.9% | AEGISLOG +83%, ADANIENSOL +19%, ABB +15% |
+| FMCG | −1.1% | −9.5% | −6.2% | −16.3% | RADICO +28%, UNITDSPR +12%, NESTLEIND +0% |
+
+The last column names the three constituents with the biggest excess return
+over the 3-month horizon the table sorts on. Note FMCG: the sector is −9.5%
+while its best stock is +28%. **A sector being behind the market does not mean
+its stocks are**, and the design must not imply otherwise — no row-level red
+wash that would swallow the names, no framing that reads as "these stocks
+caused this number".
+
+This column is currently plain text and the widest thing in the table. It's a
+candidate for something better: chips, a small inline bar per name, or names
+stacked over a muted percentage.
 
 Caption under it:
 

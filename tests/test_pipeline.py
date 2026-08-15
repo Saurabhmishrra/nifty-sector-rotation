@@ -5,6 +5,7 @@ import pytest
 import pipeline
 from config import defaults
 from data_layer import yahoo
+from engine import growth
 
 
 def _dates(n):
@@ -341,3 +342,73 @@ def test_scan_is_not_stale_when_it_matches_the_expected_session():
                                 expected_session=panel.index[-1])
     assert snap.attrs["benchmark_lag_bdays"] == 0
     assert snap.attrs["stale"] is False
+
+
+# --- sector_leaders: which stocks carried each sector's excess return --------
+
+def _leaders_fixture(n=120):
+    """A benchmark plus four stocks: a star, a laggard, an illiquid rocket,
+    and one shared between two sectors."""
+    idx = _dates(n)
+    t = np.arange(n, dtype=float)
+    bench = pd.Series(100.0 * (1.0005 ** t), index=idx)
+    panel = pd.DataFrame({defaults.BENCHMARK_SYMBOL: bench})
+
+    def ohlc(growth_rate, volume):
+        close = 100.0 * (growth_rate ** t)
+        return pd.DataFrame({"open": close, "high": close * 1.01,
+                             "low": close * 0.99, "close": close,
+                             "volume": np.full(n, volume)}, index=idx)
+
+    big = defaults.LIQUIDITY_MIN_ADTV_INR * 10 / 100.0
+    frames = {"STAR": ohlc(1.0030, big), "MID": ohlc(1.0010, big),
+              "DOG": ohlc(1.0001, big), "SHARED": ohlc(1.0020, big),
+              # rockets hardest, but nobody can trade it
+              "TINY": ohlc(1.0090, 1.0)}
+    members = {"IT": ["STAR", "MID", "DOG", "TINY"], "METAL": ["SHARED", "DOG"]}
+    return panel, frames, members
+
+
+def _leaders(**kwargs):
+    panel, frames, members = _leaders_fixture()
+    return pipeline.sector_leaders(
+        panel_fn=lambda symbols, *, refresh=False: panel[
+            [s for s in symbols if s in panel.columns]],
+        ohlc_fn=lambda symbols: {s: frames[s] for s in symbols if s in frames},
+        constituents_fn=lambda sector, *, refresh=False: members.get(sector, []),
+        **kwargs)
+
+
+def test_leaders_rank_by_excess_return_within_each_sector():
+    out = _leaders(top=2)
+    assert [name for name, _ in out["IT"]] == ["STAR", "MID"]
+    assert [name for name, _ in out["METAL"]] == ["SHARED", "DOG"]
+
+
+def test_leaders_apply_the_same_liquidity_floor_as_the_drill():
+    """TINY has the largest return in IT by far. Showing a name the stock
+    table would refuse to rank makes the two sections contradict each other."""
+    out = _leaders(top=4)
+    assert "TINY" not in [name for name, _ in out["IT"]]
+
+
+def test_a_stock_in_two_sectors_is_credited_to_both():
+    out = _leaders(top=3)
+    assert "DOG" in [name for name, _ in out["IT"]]
+    assert "DOG" in [name for name, _ in out["METAL"]]
+
+
+def test_leaders_without_a_benchmark_are_empty_not_a_crash():
+    assert pipeline.sector_leaders(
+        panel_fn=lambda symbols, *, refresh=False: pd.DataFrame()) == {}
+
+
+def test_leaders_reject_an_unknown_horizon():
+    with pytest.raises(ValueError, match="unknown horizon"):
+        _leaders(horizon="7M")
+
+
+def test_leaders_horizon_default_matches_the_growth_tables_sort():
+    """The column is only honest while it measures the stretch the table sorts
+    on — otherwise a row's number and its names come from different windows."""
+    assert defaults.LEADERS_HORIZON in growth.HORIZONS

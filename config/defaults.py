@@ -116,6 +116,14 @@ RATE_LIMIT_MAX_SLEEP = 30.0
 # Published-bundle contract version.
 BUNDLE_SCHEMA = 1
 
+# --- Leaders column on the growth strip ---
+# Which stocks carried a sector's excess return. One horizon only, and it must
+# be the one the table sorts on: a row that reads "+13.7% over 3 months" next
+# to names picked over a different stretch invites the reader to connect two
+# numbers that were never measured together.
+LEADERS_HORIZON = "3M"
+LEADERS_TOP = 3
+
 # Sector keys are storage identifiers, not labels. Nobody reads "CONSUMER_DUR".
 SECTOR_DISPLAY_NAMES = {
     "AUTO": "Auto",

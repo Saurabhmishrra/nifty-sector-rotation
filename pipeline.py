@@ -291,3 +291,67 @@ def sector_growth(*, refresh: bool = False,
     closes = panel[list(present.values())].copy()
     closes.columns = list(present.keys())
     return growth.excess_returns(closes, bench), growth.benchmark_returns(bench)
+
+
+def sector_leaders(*, horizon: str | None = None, top: int | None = None,
+                   refresh: bool = False, panel_fn=market.close_panel,
+                   ohlc_fn=nse.equity_ohlc_panel,
+                   constituents_fn=nse.sector_constituents
+                   ) -> dict[str, list[tuple[str, float]]]:
+    """Which stocks carried each sector's excess return over one horizon.
+
+    Display context, exactly like the sector rows it annotates — no ranking,
+    no score, no money-flow confirmation. It answers "so which names was that",
+    which is the question the growth strip provokes and could not previously
+    answer without clicking through all sixteen drills.
+
+    Two things it deliberately is not:
+
+    * It is not the drill's composite ranking. That measures where a stock
+      stands *now*; this measures what already happened. Putting a
+      present-tense ranking beside a trailing return would read as though the
+      ranked names produced the return.
+    * It is not survivorship-free. The cohort is today's constituent list, so
+      a stock added mid-window still shows the full-window return. Acceptable
+      for a labelled "what has been working" strip; not acceptable as a signal,
+      which is why nothing downstream consumes this.
+
+    The liquidity floor is the same one the drill applies, so a name shown here
+    is one the stock table would also be willing to list.
+    """
+    horizon = horizon or defaults.LEADERS_HORIZON
+    top = defaults.LEADERS_TOP if top is None else top
+    bars = growth.HORIZONS.get(horizon)
+    if bars is None:
+        raise ValueError(f"unknown horizon {horizon!r}")
+
+    panel = panel_fn([defaults.BENCHMARK_SYMBOL], refresh=refresh)
+    if defaults.BENCHMARK_SYMBOL not in panel.columns:
+        return {}
+    bench = panel[defaults.BENCHMARK_SYMBOL].dropna()
+
+    members = {sector: list(constituents_fn(sector, refresh=refresh))
+               for sector in defaults.SECTORS}
+    symbols = sorted({s for names in members.values() for s in names})
+    if not symbols:
+        return {}
+    frames = ohlc_fn(symbols)
+
+    closes, illiquid = {}, []
+    for symbol, frame in frames.items():
+        if frame is None or frame.empty or "close" not in frame:
+            continue
+        # Same floor as the drill: a name the stock table would refuse to rank
+        # must not appear here as one of the sector's best.
+        if moneyflow.adtv(frame, defaults.ADTV_WINDOW) < defaults.LIQUIDITY_MIN_ADTV_INR:
+            illiquid.append(symbol)
+            continue
+        closes[symbol] = frame["close"]
+    if not closes:
+        return {}
+    if illiquid:
+        print(f"note: {len(illiquid)} constituent(s) below the liquidity floor "
+              f"excluded from the leaders column")
+
+    excess = growth.excess_returns(pd.DataFrame(closes), bench, {horizon: bars})
+    return growth.top_movers(excess, members, horizon, top)

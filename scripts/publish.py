@@ -19,7 +19,8 @@ from config import defaults                       # noqa: E402
 def build_bundle(root, *, scan_fn=pipeline.sector_scan,
                  trails_fn=pipeline.sector_trails,
                  drill_fn=pipeline.sector_drill,
-                 growth_fn=pipeline.sector_growth) -> dict:
+                 growth_fn=pipeline.sector_growth,
+                 leaders_fn=pipeline.sector_leaders) -> dict:
     scan = scan_fn(refresh=False)
     if scan.attrs.get("stale"):
         raise RuntimeError(
@@ -40,8 +41,16 @@ def build_bundle(root, *, scan_fn=pipeline.sector_scan,
             unavailable[sector] = "no rankable constituents"
             continue
         drills[sector] = frame
+    # Context, not a signal: a leaders failure must not cost the whole bundle.
+    try:
+        leaders = leaders_fn()
+    except Exception as exc:                      # noqa: BLE001
+        print(f"warning: leaders column unavailable: {exc}")
+        leaders = {}
     publish_store.write_bundle(Path(root), scan, trails_by_window, drills,
-                               growth=growth_fn(), unavailable=unavailable)
+                               growth=growth_fn(), unavailable=unavailable,
+                               leaders=leaders,
+                               leaders_horizon=defaults.LEADERS_HORIZON)
     return publish_store.read_manifest(Path(root))
 
 

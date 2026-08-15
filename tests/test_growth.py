@@ -81,3 +81,52 @@ def test_missing_exact_horizon_endpoint_is_refused():
     closes.loc[closes.index[-22], "FAST"] = np.nan
     got = growth.excess_returns(closes, bench, {"1M": 21})
     assert np.isnan(got.loc["FAST", "1M"])
+
+
+# --- top_movers: which stocks carried a sector's excess return ---------------
+
+def _stock_excess():
+    return pd.DataFrame(
+        {"3M": [0.30, 0.10, 0.20, -0.05, 0.50, np.nan]},
+        index=["A", "B", "C", "D", "OTHER", "NOPRICE"])
+
+
+def test_top_movers_ranks_within_a_sector_and_keeps_order():
+    out = growth.top_movers(_stock_excess(), {"IT": ["A", "B", "C", "D"]},
+                            "3M", top=3)
+    assert out["IT"] == [("A", 0.30), ("C", 0.20), ("B", 0.10)]
+
+
+def test_top_movers_never_borrows_a_stock_from_another_sector():
+    """Membership decides the cohort. A priced symbol outside the sector's
+    list would otherwise be attributed to it — OTHER outscores every member."""
+    out = growth.top_movers(_stock_excess(), {"IT": ["A", "B"]}, "3M", top=3)
+    assert [name for name, _ in out["IT"]] == ["A", "B"]
+
+
+def test_top_movers_drops_unpriced_members_rather_than_ranking_nan():
+    out = growth.top_movers(_stock_excess(), {"IT": ["NOPRICE", "B"]}, "3M")
+    assert out["IT"] == [("B", 0.10)]
+
+
+def test_a_sector_with_nothing_priced_is_absent_not_empty():
+    """An empty list would render as a blank cell that looks like a real
+    answer; an absent key lets the view show the em-dash it means."""
+    out = growth.top_movers(_stock_excess(), {"IT": ["NOPRICE"],
+                                              "GONE": ["MISSING"]}, "3M")
+    assert "IT" not in out and "GONE" not in out
+
+
+def test_unknown_horizon_yields_nothing_rather_than_the_wrong_column():
+    assert growth.top_movers(_stock_excess(), {"IT": ["A"]}, "12M") == {}
+    assert growth.top_movers(pd.DataFrame(), {"IT": ["A"]}, "3M") == {}
+
+
+def test_top_movers_uses_the_same_excess_returns_as_the_sector_rows():
+    """The named stocks and the sector number must be one measurement at two
+    levels, so the engine path is shared, not re-implemented."""
+    closes, bench = _panel()
+    exc = growth.excess_returns(closes, bench, {"3M": 63})
+    out = growth.top_movers(exc, {"X": ["FAST", "SLOW"]}, "3M", top=1)
+    assert out["X"][0][0] == "FAST"
+    assert out["X"][0][1] == pytest.approx(exc.loc["FAST", "3M"])

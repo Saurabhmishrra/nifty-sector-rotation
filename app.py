@@ -90,6 +90,11 @@ def _growth(code_version: str):
     return pipeline.sector_growth()
 
 
+@st.cache_data(ttl=3600)
+def _leaders(code_version: str):
+    return pipeline.sector_leaders(), defaults.LEADERS_HORIZON
+
+
 @st.cache_data(ttl=600)
 def _scan_published(generated_at: str) -> pd.DataFrame:
     return publish_store.read_scan(PUBLISH_DIR)
@@ -108,6 +113,11 @@ def _trails_published(window: str, generated_at: str) -> dict:
 @st.cache_data(ttl=600)
 def _drill_published(sector: str, generated_at: str) -> pd.DataFrame:
     return publish_store.read_drill(PUBLISH_DIR, sector)
+
+
+@st.cache_data(ttl=600)
+def _leaders_published(generated_at: str):
+    return publish_store.read_leaders(PUBLISH_DIR)
 
 
 @st.cache_data(ttl=600)
@@ -303,8 +313,20 @@ def main():
     if excess.empty:
         st.info("Not enough history yet for the growth view.")
     else:
-        st.dataframe(growth_view.style_growth(growth_view.growth_table(excess)),
-                     use_container_width=True)
+        # Context, like the strip itself: if the leaders are missing the table
+        # loses a column, not its meaning.
+        try:
+            leaders, leaders_horizon = (_leaders_published(generated_at)
+                                        if deployed else _leaders(code_version))
+        except Exception as exc:                     # noqa: BLE001
+            print(f"warning: leaders column unavailable: {exc}")
+            leaders, leaders_horizon = {}, ""
+        frame = growth_view.growth_table(excess, leaders=leaders,
+                                         leaders_horizon=leaders_horizon)
+        st.dataframe(
+            growth_view.style_growth(frame),
+            column_config=growth_view.growth_column_config(frame, leaders_horizon),
+            use_container_width=True)
         market_line = growth_view.market_caption(bench_ret)
         if market_line:
             st.caption(market_line)

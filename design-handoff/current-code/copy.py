@@ -61,6 +61,27 @@ GROWTH_BLURB = ("Excess return versus the Nifty 500 — not the sector's total "
 HORIZON_LABELS = {"1M": "1 month", "3M": "3 months",
                   "6M": "6 months", "12M": "12 months"}
 
+# "Which stocks carried it" was wrong on any losing row: FMCG is -9.5% over
+# three months while its strongest constituent is +28%. These are the best
+# names in the sector, which is not the same claim as the sector doing well.
+LEADERS_COLUMN = "Best vs market ({horizon})"
+LEADERS_HELP = ("The constituents with the biggest excess return over the "
+                "same stretch, measured against the same Nifty 500. Liquid "
+                "names only. A sector can be behind the market and still hold "
+                "stocks well ahead of it. This is what already happened — not "
+                "a pick, and not the stock ranking further up the page.")
+
+
+def leaders_phrase(picks) -> str:
+    """'COFORGE +37%, OFSS +26%' — name and number stay together.
+
+    Names alone would invite the reader to assume they are ordered by
+    something other than the return the row is already showing.
+    """
+    if not picks:
+        return "—"
+    return ", ".join(f"{symbol} {value:+.0%}" for symbol, value in picks)
+
 HEADLINE_FASTEST = "STRONGEST RELATIVE TREND"
 HEADLINE_ROTATING_IN = "ROTATING IN"
 HEADLINE_LOSING_STEAM = "LOSING STEAM"

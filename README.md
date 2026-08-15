@@ -82,8 +82,9 @@ which belongs only on your own machine.
     ./scripts/dashboard.sh
 
 The page is ordered the way the question is actually asked: four cards answer
-it in one line, then **Which stocks are leading** (opening on the strongest
-sector), then the map, then longer-run growth.
+it in one line, then the map, then **Which stocks are leading** directly under
+it (opening on the strongest sector) — the same question one level down — then
+longer-run growth at the bottom.
 
 The stock table shows plain words, not the engine's internals. "Strongest in
 sector" is the percentile rank the scorer already computes; the RRG value it
@@ -103,12 +104,29 @@ came from is a z-score rescaled around 100 that reads like a price. Tick
   arriving in a quadrant or leaving it. All sixteen trails at once are texture,
   not information — pick a sector in "Highlight a sector" to bring one forward.
 
-Under the map, **How much each sector actually gained** shows plain excess
+At the bottom, **How much each sector beat the market by** shows plain excess
 returns over 1, 3, 6 and 12 months — positive means it beat the Nifty 500 over
 that stretch, and the caption gives the market's own return for each horizon.
 This is context, not signal: nothing is scored or ranked from it, which is why
 it carries no validation caveat. A horizon shows `—` until the cache holds
 enough history (12 months needs ~253 daily index files).
+
+Its last column, **Best vs market**, names the constituents with the largest
+excess return over the horizon the table sorts on, so the strip answers "which
+names was that" without clicking through sixteen drills. Three things about it:
+
+- It is measured over **one** horizon (`LEADERS_HORIZON`, currently 3 months),
+  deliberately the one the table sorts by. Names picked over a different
+  stretch, printed beside a row's number, invite the reader to connect two
+  figures that were never measured together.
+- It is **not** the stock ranking further up the page. That measures where a
+  stock stands now; this is what already happened. A sector can be behind the
+  market and still hold stocks well ahead of it — FMCG is a standing example.
+- It applies the drill's liquidity floor, so a name here is one the stock table
+  would also be willing to list. It is **not** survivorship-free: the cohort is
+  today's constituent list, so a stock added mid-window still shows the full
+  window. Fine for a labelled "what has been working" strip; nothing downstream
+  consumes it.
 
 Colour is strict: green is ahead and extending, amber ahead but fading, blue
 behind but turning, red behind and slipping, grey inside the neutral band.

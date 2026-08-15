@@ -30,7 +30,9 @@ def write_bundle(root: Path, scan: pd.DataFrame,
                  trails_by_window: dict[str, dict[str, pd.DataFrame]],
                  drills: dict[str, pd.DataFrame],
                  growth: tuple[pd.DataFrame, pd.Series] | None = None,
-                 unavailable: dict[str, str] | None = None) -> None:
+                 unavailable: dict[str, str] | None = None,
+                 leaders: dict[str, list[tuple[str, float]]] | None = None,
+                 leaders_horizon: str | None = None) -> None:
     """Build the whole bundle in a staging directory, then swap it in.
 
     Writing in place let a failed drill leave the previous day's
@@ -54,6 +56,12 @@ def write_bundle(root: Path, scan: pd.DataFrame,
             excess, bench_ret = growth
             excess.to_csv(staging / "growth.csv")
             bench_ret.to_frame("value").to_csv(staging / "growth_benchmark.csv")
+        if leaders:
+            pd.DataFrame(
+                [{"sector": sector, "symbol": symbol, "excess": value}
+                 for sector, picks in leaders.items()
+                 for symbol, value in picks]
+            ).to_csv(staging / "leaders.csv", index=False)
         manifest = {
             "schema": defaults.BUNDLE_SCHEMA,
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -62,6 +70,10 @@ def write_bundle(root: Path, scan: pd.DataFrame,
             "universe": scan.attrs.get("universe"),
             "sectors": sorted(drills),
             "unavailable": dict(unavailable or {}),
+            # The horizon travels with the data: a leaders column read under
+            # the wrong label would attribute returns to the wrong stretch.
+            "leaders_horizon": (leaders_horizon or defaults.LEADERS_HORIZON
+                                if leaders else None),
         }
         (staging / _MANIFEST).write_text(json.dumps(manifest, indent=2))
         validate_bundle(staging)
@@ -281,6 +293,35 @@ def read_growth(root: Path) -> tuple[pd.DataFrame, pd.Series]:
     return excess, bench
 
 
+def read_leaders(root: Path) -> tuple[dict[str, list[tuple[str, float]]], str]:
+    """Empty pair when absent, so a bundle published before the leaders column
+    existed still renders the growth strip without it."""
+    base = _resolved_root(root)
+    manifest = read_manifest(base)
+    path = base / "leaders.csv"
+    if not path.exists():
+        return {}, ""
+    horizon = manifest.get("leaders_horizon") or ""
+    if horizon not in growth_engine.HORIZONS:
+        raise BundleInvalid(
+            f"bundle has leaders.csv but its horizon {horizon!r} is not one of "
+            f"{sorted(growth_engine.HORIZONS)}")
+    try:
+        frame = pd.read_csv(path)
+    except Exception as exc:                       # noqa: BLE001
+        raise BundleInvalid(f"leaders.csv is unreadable: {exc}") from exc
+    _validate_frame(frame, ("sector", "symbol", "excess"), "leaders.csv")
+    unknown = sorted({s for s in frame["sector"] if s not in defaults.SECTORS})
+    if unknown:
+        raise BundleInvalid(f"leaders.csv has unknown sector(s): {unknown[:5]}")
+    out: dict[str, list[tuple[str, float]]] = {}
+    # Row order is the published ranking; re-sorting here would let a reader
+    # and the builder disagree about which name is first.
+    for row in frame.itertuples(index=False):
+        out.setdefault(row.sector, []).append((str(row.symbol), float(row.excess)))
+    return out, horizon
+
+
 def read_drill(root: Path, sector: str) -> pd.DataFrame:
     """Only sectors the manifest vouches for are served.
 
@@ -344,6 +385,8 @@ def validate_bundle(root: Path) -> dict:
     bench_path = base / "growth_benchmark.csv"
     if growth_path.exists() or bench_path.exists():
         read_growth(root)
+    if (base / "leaders.csv").exists():
+        read_leaders(root)
     for sector in manifest["sectors"]:
         if read_drill(root, sector).empty:
             raise BundleInvalid(f"published drill for {sector} is empty")

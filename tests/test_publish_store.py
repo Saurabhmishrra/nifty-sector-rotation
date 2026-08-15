@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import numpy as np
@@ -278,3 +279,66 @@ def test_failed_directory_swap_restores_previous_generation(tmp_path,
 
     assert ps.read_manifest(root)["sectors"] == ["IT"]
     assert ps.read_drill(root, "IT").loc["INFY", "composite"] == 0.9
+
+
+# --- the leaders column ------------------------------------------------------
+
+_LEADERS = {"IT": [("COFORGE", 0.37), ("OFSS", 0.26)],
+            "METAL": [("WELCORP", 0.38)]}
+
+
+def _write_with_leaders(tmp_path, leaders=None, horizon="3M"):
+    ps.write_bundle(tmp_path, _scan(), {"medium": {"IT": _trail()}},
+                    {"IT": _drill()},
+                    leaders=_LEADERS if leaders is None else leaders,
+                    leaders_horizon=horizon)
+
+
+def test_leaders_round_trip_preserves_the_published_order(tmp_path):
+    _write_with_leaders(tmp_path)
+    leaders, horizon = ps.read_leaders(tmp_path)
+    assert horizon == "3M"
+    assert leaders["IT"] == [("COFORGE", 0.37), ("OFSS", 0.26)]
+    assert leaders["METAL"] == [("WELCORP", 0.38)]
+
+
+def test_a_bundle_without_leaders_still_reads(tmp_path):
+    """Back-compat: the deployed app must keep working on the bundle that is
+    already pushed, which predates this column."""
+    _write(tmp_path)
+    assert not (tmp_path / "leaders.csv").exists()
+    assert ps.read_leaders(tmp_path) == ({}, "")
+    assert ps.read_manifest(tmp_path)["leaders_horizon"] is None
+
+
+def test_leaders_with_an_unknown_sector_is_refused(tmp_path):
+    _write_with_leaders(tmp_path)
+    frame = pd.read_csv(tmp_path / "leaders.csv")
+    frame.loc[0, "sector"] = "CRYPTO"
+    frame.to_csv(tmp_path / "leaders.csv", index=False)
+    with pytest.raises(ps.BundleInvalid, match="unknown sector"):
+        ps.read_leaders(tmp_path)
+
+
+def test_leaders_without_a_valid_horizon_is_refused(tmp_path):
+    """The horizon travels in the manifest. Reading the names under the wrong
+    label would attribute returns to a stretch they were never measured over."""
+    _write_with_leaders(tmp_path)
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    manifest["leaders_horizon"] = "7M"
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ps.BundleInvalid, match="horizon"):
+        ps.read_leaders(tmp_path)
+
+
+def test_validate_bundle_checks_leaders_when_present(tmp_path):
+    _write_with_leaders(tmp_path)
+    (tmp_path / "leaders.csv").write_text("sector,symbol\nIT,COFORGE\n")
+    with pytest.raises(ps.BundleInvalid, match="missing column"):
+        ps.validate_bundle(tmp_path)
+
+
+def test_empty_leaders_writes_no_artifact(tmp_path):
+    _write_with_leaders(tmp_path, leaders={})
+    assert not (tmp_path / "leaders.csv").exists()
+    assert ps.validate_bundle(tmp_path)["leaders_horizon"] is None

@@ -37,6 +37,35 @@ def benchmark_returns(benchmark: pd.Series,
                      index=list(horizons))
 
 
+def top_movers(excess: pd.DataFrame, members: dict[str, list[str]],
+               horizon: str, top: int = 3) -> dict[str, list[tuple[str, float]]]:
+    """Per sector, the constituents with the largest excess return.
+
+    `excess` is stock-level, built by `excess_returns` against the same
+    benchmark the sector rows use, so a sector's number and its named stocks
+    are the same measurement at two levels — not a return next to a ranking.
+
+    Membership decides the cohort, never the price panel: a symbol priced but
+    absent from a sector's list must not be attributed to it, and a sector
+    whose members are entirely unpriced yields nothing rather than a short
+    list drawn from whatever survived.
+    """
+    if excess.empty or horizon not in excess.columns:
+        return {}
+    column = excess[horizon]
+    out: dict[str, list[tuple[str, float]]] = {}
+    for sector, symbols in members.items():
+        known = [s for s in symbols if s in column.index]
+        if not known:
+            continue
+        ranked = column.loc[known].dropna().sort_values(ascending=False)
+        if ranked.empty:
+            continue
+        out[sector] = [(name, float(value))
+                       for name, value in ranked.head(top).items()]
+    return out
+
+
 def excess_returns(closes: pd.DataFrame, benchmark: pd.Series,
                    horizons: dict[str, int] | None = None) -> pd.DataFrame:
     """Sector minus benchmark return over identical benchmark-session dates.
