@@ -48,3 +48,30 @@ def test_confirmation_flag():
 def test_adtv():
     df = _ohlc([[10, 10, 10, 10, 1000]] * 25)
     assert moneyflow.adtv(df, window=20) == pytest.approx(10 * 1000)
+
+
+# --- review finding 4: a rolling window must not compress across a gap ---
+
+def test_delivery_trend_refuses_a_window_spanning_a_hole():
+    """NSE serves 25-Jun data at the 26-Jun URL, so 26-Jun-2026 is genuinely
+    absent. A 20-session average covering it really spans 21 sessions."""
+    idx = list(pd.bdate_range("2026-06-01", periods=25))
+    del idx[18]                                   # a missing session
+    s = pd.Series([30.0] * 24, index=pd.DatetimeIndex(idx))
+    assert np.isnan(moneyflow.delivery_trend(s, short=5, long=20,
+                                             max_gap_bdays=0))
+
+
+def test_delivery_trend_tolerates_a_gap_within_budget():
+    idx = list(pd.bdate_range("2026-06-01", periods=25))
+    del idx[18]
+    s = pd.Series([30.0] * 24, index=pd.DatetimeIndex(idx))
+    assert not np.isnan(moneyflow.delivery_trend(s, short=5, long=20,
+                                                 max_gap_bdays=3))
+
+
+def test_delivery_trend_unchanged_on_a_contiguous_window():
+    idx = pd.bdate_range("2026-06-01", periods=25)
+    s = pd.Series([30.0] * 20 + [40.0] * 5, index=idx)
+    assert moneyflow.delivery_trend(s, short=5, long=20,
+                                    max_gap_bdays=0) == pytest.approx(7.5)

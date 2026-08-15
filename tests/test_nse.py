@@ -31,6 +31,9 @@ def _tmp_dirs(tmp_path, monkeypatch):
     monkeypatch.setattr(nse, "INDEX_CLOSE_DIR", tmp_path / "index_close")
     monkeypatch.setattr(nse, "FETCH_SLEEP", 0)
     monkeypatch.setattr(nse, "INDEX_FETCH_SLEEP", 0)
+    # Fixtures here are deliberately tiny; the truncation floor is a
+    # plausibility check on real payloads, so tests opt into it explicitly.
+    monkeypatch.setattr(nse, "MIN_BHAV_ROWS", 0)
 
 
 def test_constituents_parse_and_cache():
@@ -180,3 +183,100 @@ def test_bhav_prices_are_linked_across_obvious_split():
     out = nse._split_adjust_from_prev_close(frame)
     assert list(out["close"]) == pytest.approx([50.0, 50.0, 51.0])
     assert list(out["raw_close"]) == [100.0, 50.0, 51.0]
+
+
+# --- review finding 3a: validate a bhavcopy before trusting or caching it ---
+
+def _bhav(rows, date="10-Aug-2026"):
+    head = ("SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, "
+            "LOW_PRICE, LAST_PRICE, CLOSE_PRICE, AVG_PRICE, TTL_TRD_QNTY, "
+            "TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER\n")
+    return (head + "".join(rows)).encode()
+
+
+def _eq(sym, date="10-Aug-2026", o=100, h=110, lo=90, c=105, deliv=50.0):
+    return (f"{sym}, EQ, {date}, 99, {o}, {h}, {lo}, {c}, {c}, 100, "
+            f"1000, 10.0, 50, 500, {deliv}\n")
+
+
+def test_missing_required_column_is_rejected():
+    bad = b"SYMBOL, SERIES, DATE1\nX, EQ, 10-Aug-2026\n"
+    with pytest.raises(ValueError, match="column"):
+        nse._parse_bhav_frame(bad)
+
+
+def test_more_than_one_session_in_one_file_is_rejected():
+    payload = _bhav([_eq("AAA"), _eq("BBB", date="11-Aug-2026")])
+    with pytest.raises(ValueError, match="session"):
+        nse._parse_bhav_frame(payload)
+
+
+def test_duplicate_symbol_is_rejected():
+    payload = _bhav([_eq("AAA"), _eq("AAA")])
+    with pytest.raises(ValueError, match="duplicate"):
+        nse._parse_bhav_frame(payload)
+
+
+def test_delivery_percentage_out_of_bounds_is_rejected():
+    payload = _bhav([_eq("AAA", deliv=180.0), _eq("BBB")])
+    with pytest.raises(ValueError, match="DELIV_PER"):
+        nse._parse_bhav_frame(payload)
+
+
+def test_impossible_ohlc_is_rejected():
+    payload = _bhav([_eq("AAA", o=100, h=90, lo=95, c=99), _eq("BBB")])
+    with pytest.raises(ValueError, match="OHLC"):
+        nse._parse_bhav_frame(payload)
+
+
+def test_a_valid_payload_still_parses():
+    date, frame = nse._parse_bhav_frame(_bhav([_eq("AAA"), _eq("BBB")]))
+    assert date == pd.Timestamp("2026-08-10")
+    assert list(frame.index) == ["AAA", "BBB"]
+
+
+def test_truncated_payload_is_not_cached(monkeypatch):
+    """A correctly dated but truncated file must not become a ranking cohort."""
+    monkeypatch.setattr(nse, "MIN_BHAV_ROWS", 500)
+    payload = _bhav([_eq("AAA"), _eq("BBB")])          # only 2 rows
+    panel = nse.delivery_panel(days=1, getter=lambda url: payload,
+                               today=pd.Timestamp("2026-08-10"))
+    assert panel.empty
+    assert not (nse.BHAV_DIR / "sec_bhavdata_full_10082026.csv").exists()
+
+
+# --- review finding 4: quarantine poisoned caches instead of skipping forever ---
+
+def test_mismatched_cached_file_is_quarantined_and_repaired():
+    """The workspace contained sec_bhavdata_full_26062026.csv holding 25-Jun
+    data with no marker, so 26-Jun was skipped on every future run."""
+    nse.BHAV_DIR.mkdir(parents=True, exist_ok=True)
+    target = pd.Timestamp("2026-08-10")
+    name = "sec_bhavdata_full_10082026.csv"
+    (nse.BHAV_DIR / name).write_bytes(_bhav([_eq("AAA", date="09-Aug-2026"),
+                                             _eq("BBB", date="09-Aug-2026")]))
+    good = _bhav([_eq("AAA"), _eq("BBB")])
+    calls = []
+
+    def fake_get(url):
+        calls.append(url)
+        return good
+
+    panel = nse.delivery_panel(days=1, getter=fake_get, today=target)
+    assert calls, "a mismatched cache must trigger a repair fetch"
+    assert (nse.BHAV_DIR / "quarantine" / name).exists()
+    assert not panel.empty and panel.index[-1] == target
+
+
+def test_quarantined_file_is_not_re_read_as_valid():
+    nse.BHAV_DIR.mkdir(parents=True, exist_ok=True)
+    target = pd.Timestamp("2026-08-10")
+    name = "sec_bhavdata_full_10082026.csv"
+    (nse.BHAV_DIR / name).write_bytes(_bhav([_eq("AAA", date="09-Aug-2026")]))
+
+    def refuse(url):
+        raise nse.NotFound(url)
+
+    panel = nse.delivery_panel(days=1, getter=refuse, today=target)
+    assert panel.empty                              # not served as 10-Aug
+    assert (nse.BHAV_DIR / f"{name}.missing").exists()

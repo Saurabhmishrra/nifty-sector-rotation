@@ -4,6 +4,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from config import defaults
+
 
 def chaikin_money_flow(ohlc: pd.DataFrame, period: int = 20) -> pd.Series:
     high, low, close, vol = ohlc["high"], ohlc["low"], ohlc["close"], ohlc["volume"]
@@ -14,11 +16,28 @@ def chaikin_money_flow(ohlc: pd.DataFrame, period: int = 20) -> pd.Series:
     return mfv.rolling(period).sum() / vol.rolling(period).sum()
 
 
-def delivery_trend(deliv_pct: pd.Series, short: int = 5, long: int = 20) -> float:
+def delivery_trend(deliv_pct: pd.Series, short: int = 5, long: int = 20,
+                   max_gap_bdays: int | None = None) -> float:
+    """Short-minus-long delivery average, refused when the window has holes.
+
+    Counting the last `long` observations is not the same as covering the last
+    `long` sessions: if a session is missing from the cache, the window
+    silently reaches further back and the "20-session" average describes a
+    longer stretch than it claims. NSE genuinely serves some sessions under
+    the wrong date, so this is a real condition, not a hypothetical.
+    """
     clean = deliv_pct.dropna()
     if len(clean) < long:
         return float("nan")
-    return float(clean.tail(short).mean() - clean.tail(long).mean())
+    window = clean.tail(long)
+    budget = (defaults.DELIVERY_MAX_GAP_BDAYS if max_gap_bdays is None
+              else max_gap_bdays)
+    if isinstance(window.index, pd.DatetimeIndex) and len(window) > 1:
+        span = int(np.busday_count(window.index[0].date(),
+                                   window.index[-1].date())) + 1
+        if span > long + budget:
+            return float("nan")
+    return float(clean.tail(short).mean() - window.mean())
 
 
 def confirmation_flag(cmf_last: float, deliv_trend_value: float) -> str:

@@ -13,7 +13,8 @@ from config.defaults import (BHAV_DIR, CONSTITUENTS_DIR,
                              DELIVERY_LOOKBACK_DAYS, DELIVERY_RETRY_BDAYS,
                              EQUITY_LOOKBACK_BDAYS, FETCH_SLEEP, HTTP_HEADERS, INDEX_CLOSE_DIR,
                              INDEX_FETCH_SLEEP, INDEX_LOOKBACK_BDAYS,
-                             INDEX_NAMES_BY_SYMBOL, MISSING_MARKER_TTL_HOURS,
+                             INDEX_NAMES_BY_SYMBOL, MIN_BHAV_ROWS,
+                             MISSING_MARKER_TTL_HOURS,
                              NSE_BHAV_URL, NSE_FETCH_RETRIES,
                              NSE_INDEX_CLOSE_URL, NSE_INDEX_URL,
                              NSE_RETRY_SLEEP, REQUEST_TIMEOUT, SECTORS)
@@ -135,10 +136,44 @@ def _parse_bhav_frame(content: bytes) -> tuple[pd.Timestamp, pd.DataFrame]:
     """
     df = pd.read_csv(io.BytesIO(content), skipinitialspace=True)
     df.columns = [c.strip() for c in df.columns]
-    date = pd.to_datetime(df["DATE1"].astype(str).str.strip().iloc[0],
-                          format="%d-%b-%Y")
+
+    required = {"SYMBOL", "SERIES", "DATE1", "PREV_CLOSE", "OPEN_PRICE",
+                "HIGH_PRICE", "LOW_PRICE", "CLOSE_PRICE", "TTL_TRD_QNTY",
+                "DELIV_PER"}
+    missing = required - set(df.columns)
+    if missing:
+        raise ValueError(f"bhavcopy missing column(s): {sorted(missing)}")
+
+    # One file must describe exactly one session. More than one date means the
+    # payload is not what it claims, and silently taking the first row's date
+    # would cache a mixture under a single day.
+    sessions = pd.to_datetime(df["DATE1"].astype(str).str.strip(),
+                              format="%d-%b-%Y").unique()
+    if len(sessions) != 1:
+        raise ValueError(f"bhavcopy spans {len(sessions)} session dates")
+    date = pd.Timestamp(sessions[0])
+
     df = df[df["SERIES"].astype(str).str.strip() == "EQ"]
     df.index = df["SYMBOL"].astype(str).str.strip()
+    if df.index.duplicated().any():
+        dupes = sorted(set(df.index[df.index.duplicated()]))[:5]
+        raise ValueError(f"bhavcopy has duplicate EQ symbols: {dupes}")
+
+    deliv = pd.to_numeric(df["DELIV_PER"], errors="coerce")
+    if ((deliv < 0) | (deliv > 100)).any():
+        raise ValueError("bhavcopy DELIV_PER outside [0, 100]")
+
+    prices = df[["OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "CLOSE_PRICE"]].apply(
+        pd.to_numeric, errors="coerce")
+    valid = prices.notna().all(axis=1)
+    bad = valid & ~(
+        (prices["LOW_PRICE"] <= prices["OPEN_PRICE"])
+        & (prices["OPEN_PRICE"] <= prices["HIGH_PRICE"])
+        & (prices["LOW_PRICE"] <= prices["CLOSE_PRICE"])
+        & (prices["CLOSE_PRICE"] <= prices["HIGH_PRICE"]))
+    if bad.any():
+        raise ValueError(
+            f"bhavcopy has impossible OHLC for {sorted(df.index[bad])[:5]}")
     out = df.rename(columns={
         "PREV_CLOSE": "prev_close", "OPEN_PRICE": "open",
         "HIGH_PRICE": "high", "LOW_PRICE": "low", "CLOSE_PRICE": "close",
@@ -150,6 +185,23 @@ def _parse_bhav_frame(content: bytes) -> tuple[pd.Timestamp, pd.DataFrame]:
 def _parse_bhav(content: bytes) -> tuple[pd.Timestamp, pd.Series]:
     date, frame = _parse_bhav_frame(content)
     return date, frame["delivery_pct"]
+
+
+def _quarantine(path: Path, marker: Path) -> None:
+    """Move a poisoned cache file aside and leave a retry marker.
+
+    Deleting would hide the evidence; leaving it in place made the day
+    unfetchable forever. Quarantine keeps the file for inspection and lets the
+    next refresh repair the session.
+    """
+    bad_dir = path.parent / "quarantine"
+    bad_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        path.replace(bad_dir / path.name)
+    except OSError:
+        path.unlink(missing_ok=True)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch()
 
 
 def _marker_expired(marker: Path) -> bool:
@@ -179,18 +231,35 @@ def delivery_panel(*, days: int | None = None, refresh_today: bool = False,
             continue
         need_fetch = not path.exists() or (refresh_today and date == dates[-1])
         if path.exists() and not need_fetch:
-            session, deliv = _parse_bhav(path.read_bytes())
-            if session != date:
-                need_fetch = retry_recent or marker_expired
-                if not need_fetch:
-                    continue
-            elif marker.exists():
-                marker.unlink()
+            try:
+                session, deliv = _parse_bhav(path.read_bytes())
+            except ValueError as exc:
+                # A cached file that no longer validates is poison, not data.
+                print(f"warning: quarantining invalid {name}: {exc}")
+                _quarantine(path, marker)
+                session, need_fetch = None, True
+            else:
+                if session != date:
+                    # Previously this fell through to `continue` with no
+                    # marker, so the day was skipped on every future run and
+                    # rolling windows silently compressed across the hole.
+                    print(f"warning: quarantining {name}: contains "
+                          f"{session.date()}")
+                    _quarantine(path, marker)
+                    need_fetch = True
+                elif marker.exists():
+                    marker.unlink(missing_ok=True)
         if need_fetch:
             try:
                 content = getter(NSE_BHAV_URL.format(ddmmyyyy=date.strftime("%d%m%Y")))
                 session, deliv = _parse_bhav(content)
                 if session != date:
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.touch()
+                    continue
+                if len(deliv) < MIN_BHAV_ROWS:
+                    print(f"warning: {name} has only {len(deliv)} EQ rows, "
+                          f"refusing to cache a truncated payload")
                     marker.parent.mkdir(parents=True, exist_ok=True)
                     marker.touch()
                     continue
@@ -200,8 +269,15 @@ def delivery_panel(*, days: int | None = None, refresh_today: bool = False,
                 marker.parent.mkdir(parents=True, exist_ok=True)
                 marker.touch()
                 continue
+            except ValueError as exc:
+                print(f"warning: rejecting invalid payload for {date.date()}: {exc}")
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.touch()
+                continue
             finally:
                 time.sleep(FETCH_SLEEP)
+        if session is None:
+            continue
         rows[session] = deliv
     if not rows:
         return pd.DataFrame()
