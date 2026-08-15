@@ -1,8 +1,16 @@
-pandas>=2.2
-numpy>=1.26
-yfinance>=0.2.50
-requests>=2.32
-rich>=13.7
-streamlit>=1.36
-plotly>=5.22
-pytest>=8.2
+# Pinned to the versions this repo's 178 tests actually pass against.
+#
+# An unattended Streamlit Cloud rebuild installs from this file, so an open
+# range let a new pandas/streamlit/yfinance release change behaviour with no
+# code change and no test run. Bump deliberately: edit a pin, run
+# `venv/bin/pytest`, then commit the pin and the result together.
+#
+# Full transitive set: requirements-lock.txt
+pandas==3.0.5
+numpy==2.4.6
+yfinance==1.5.2
+requests==2.34.2
+rich==15.0.0
+streamlit==1.61.1
+plotly==6.9.0
+pytest==9.1.1
