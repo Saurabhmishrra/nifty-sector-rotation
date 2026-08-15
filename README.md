@@ -21,7 +21,7 @@ Plan: `docs/superpowers/plans/2026-08-11-sector-rotation-scanner.md`
     venv/bin/python cli.py scan --refresh        # force refetch (daily EOD run)
     venv/bin/python cli.py scan --drill-leading  # + top stocks in each Leading sector
     venv/bin/python cli.py drill AUTO --top 10   # drill into one sector
-    venv/bin/streamlit run app.py                # dashboard (RRG scatter + tables)
+    venv/bin/streamlit run app.py                # the cockpit (see "Reading the dashboard")
     venv/bin/python scripts/smoke_live.py        # verify data endpoints
     venv/bin/python scripts/validate.py          # sector walk-forward check
     venv/bin/python scripts/validate_stocks.py METAL  # point-in-time stock check
@@ -61,6 +61,32 @@ bhavcopies. Later runs reuse the cache under `data/`.
 - All rolling windows are trailing-only and every current ranking enforces one
   common price `as_of` date. Delivery carries its own `delivery_as_of` date and
   is rejected when stale.
+
+## Reading the dashboard
+
+    venv/bin/streamlit run app.py
+
+The four cards at the top answer the question in plain English — what is
+fastest, what is rotating in, what is losing steam, and what to ignore. The map
+below them shows the detail.
+
+- **Position is everything.** 100 on either axis means "same as the market".
+  Right of centre is ahead of the market; above centre is strength building.
+  A sector's quadrant is named twice — in plain English, then in the technical
+  RRG term underneath, so the jargon is learnable rather than assumed.
+- **A hollow dot** means the 10-day and 21-day readings disagree. Treat it as
+  noise until they line up.
+- **Faded** means the data is behind. If prices are stale or a sector is
+  missing, the whole page desaturates rather than quietly showing old numbers
+  as though they were current.
+- **The trail** is the last six weeks, so you can tell whether a sector is
+  arriving in a quadrant or leaving it. All sixteen trails at once are texture,
+  not information — pick a sector in "Highlight a sector" to bring one forward.
+
+Colour is strict: green is ahead and extending, amber ahead but fading, blue
+behind but turning, red behind and slipping, grey inside the neutral band.
+Greys and teals are structure — axes, rails, the centerline — and never carry
+direction.
 
 ## Point-in-time constituent history
 
