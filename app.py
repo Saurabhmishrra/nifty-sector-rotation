@@ -229,11 +229,29 @@ def main():
     _render_cards(summary.headline_cards(snap, window))
     st.divider()
 
-    # Stocks first: the question an investor actually arrives with is "what do
-    # I buy", not "where does the sector sit on a scatter plot".
+    # The map is the page. It answers "where is the market rotating" in one
+    # look, and the stock list directly under it answers "so what do I buy" —
+    # same question, one level down. Nothing goes between them.
+    keys = list(snap.index)                       # already sorted strongest-first
+    st.subheader(C.MAP_HEADING)
+    st.caption(C.MAP_BLURB)
+    highlight_labels = {"All sectors": None} | {C.sector_name(k): k for k in keys}
+    highlight = highlight_labels[
+        st.selectbox("Highlight", list(highlight_labels))]
+    if not show_trails:
+        trails = None
+    elif deployed:
+        trails = _trails_published(window, generated_at)
+    else:
+        trails = _trails(window, code_version)
+    st.plotly_chart(
+        rrg_chart.rrg_figure(snap, window, trails=trails, highlight=highlight),
+        use_container_width=True)
+    _render_legend()
+
+    st.divider()
     st.subheader(C.DRILL_HEADING)
     st.caption(C.DRILL_BLURB)
-    keys = list(snap.index)                       # already sorted strongest-first
     labels = {C.sector_name(k): k for k in keys}
     picked = (st.selectbox("Sector", list(labels), key="drill",
                            help="Opens on the strongest sector.")
@@ -272,23 +290,6 @@ def main():
             st.dataframe(stock_frame,
                          column_config=tables.stock_column_config(stock_frame),
                          use_container_width=True)
-
-    st.divider()
-    st.subheader(C.MAP_HEADING)
-    st.caption(C.MAP_BLURB)
-    highlight_labels = {"All sectors": None} | {C.sector_name(k): k for k in keys}
-    highlight = highlight_labels[
-        st.selectbox("Highlight", list(highlight_labels))]
-    if not show_trails:
-        trails = None
-    elif deployed:
-        trails = _trails_published(window, generated_at)
-    else:
-        trails = _trails(window, code_version)
-    st.plotly_chart(
-        rrg_chart.rrg_figure(snap, window, trails=trails, highlight=highlight),
-        use_container_width=True)
-    _render_legend()
 
     with st.expander("Every sector, in a table"):
         frame, config = tables.sector_table(snap, window)

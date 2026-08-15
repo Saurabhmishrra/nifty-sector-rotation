@@ -1,0 +1,22 @@
+# Pin the theme.
+#
+# Without this, Streamlit follows the *viewer's* OS light/dark preference,
+# while viz/theme.py paints the page near-black regardless. Anyone on a
+# light-mode phone got a hybrid: dark page, white widgets, and a dataframe
+# rendered on its own light canvas (the grid is drawn to <canvas>, so page CSS
+# cannot reach it). Setting the theme here makes every widget match the
+# palette in viz/theme.py.
+#
+# These values must stay in step with PALETTE in viz/theme.py.
+[theme]
+base = "dark"
+primaryColor = "#3f9e6a"           # PALETTE["leading"]
+backgroundColor = "#0d0f12"        # PALETTE["bg"]
+secondaryBackgroundColor = "#14171c"  # PALETTE["panel"]
+textColor = "#e6e8ea"              # PALETTE["text"]
+
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false

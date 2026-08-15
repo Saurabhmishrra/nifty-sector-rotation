@@ -173,6 +173,24 @@ def test_cached_wrappers_take_the_code_version(app_module):
 # tests/test_viz_rrg_chart.py.
 
 
+def test_sections_run_map_then_stocks_then_growth():
+    """Section order is a product decision, not an accident.
+
+    The map is the page: it answers "where is the market rotating" in one
+    look. The stock list is the same question one level down, so it sits
+    directly under the map — nothing between them — and the growth strip,
+    which is context rather than a signal, sits at the bottom.
+    """
+    tree = ast.parse(Path(PROJECT_ROOT / "app.py").read_text())
+    headings = [node.args[0].attr
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "subheader"
+                and node.args and isinstance(node.args[0], ast.Attribute)]
+    assert headings == ["MAP_HEADING", "DRILL_HEADING", "GROWTH_HEADING"]
+
+
 def test_refresh_calls_are_not_cached_by_boolean_argument():
     """A refresh must bypass and clear the cache, never key into it.
 
