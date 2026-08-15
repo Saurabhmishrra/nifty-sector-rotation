@@ -73,3 +73,20 @@ def rrg_snapshot(closes: pd.DataFrame, benchmark: pd.Series,
         row["as_of"] = rs.index[-1] if len(rs) else pd.NaT
         rows[col] = row
     return pd.DataFrame.from_dict(rows, orient="index")
+
+
+def rrg_trail(rs: pd.Series, window: int, points: int = 6,
+              step: int = 5) -> pd.DataFrame:
+    """The last `points` RRG positions, sampled every `step` bars.
+
+    Same trailing-only series the snapshot reads its final value from, so a
+    trail can never show a position the snapshot would not have shown on that
+    date.
+    """
+    ratio = rs_ratio(rs, window)
+    mom = rs_momentum(ratio, window)
+    frame = pd.DataFrame({"ratio": ratio, "mom": mom}).dropna()
+    if frame.empty:
+        return pd.DataFrame(columns=["ratio", "mom"])
+    sampled = frame.iloc[::-1].iloc[::step].iloc[::-1]   # keep the last bar exactly
+    return sampled.tail(points)

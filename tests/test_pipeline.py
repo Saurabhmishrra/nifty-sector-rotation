@@ -186,3 +186,16 @@ def test_membership_snapshot_failure_is_reported_without_losing_price_scan():
         membership_fn=fake_membership)
     assert list(snap.index) == ["IT", "METAL"]
     assert snap.attrs["membership_snapshot_errors"] == ["IT"]
+
+
+def test_sector_trails_one_frame_per_sector():
+    panel = _sector_panel()
+
+    def fake_panel(symbols, *, refresh=False):
+        return panel[[s for s in symbols if s in panel.columns]]
+
+    trails = pipeline.sector_trails(points=4, panel_fn=fake_panel)
+    assert set(trails) == {"IT", "METAL"}
+    for frame in trails.values():
+        assert list(frame.columns) == ["ratio", "mom"]
+        assert len(frame) <= 4

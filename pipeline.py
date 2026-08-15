@@ -176,3 +176,29 @@ def sector_drill(sector: str, *, top: int = 10, refresh: bool = False,
     result.attrs.update({"as_of": as_of, "constituents": len(constituents),
                          "priced": len(table), "eligible": len(scored)})
     return result
+
+
+def sector_trails(*, window: str | None = None, points: int = 6,
+                  refresh: bool = False,
+                  panel_fn=market.close_panel) -> dict[str, pd.DataFrame]:
+    """Recent RRG path per sector, for the map's trails.
+
+    Reads the same cached close panel as `sector_scan`, so it never fetches.
+    """
+    window = window or defaults.RANK_WINDOW
+    w = defaults.RRG_WINDOWS[window]
+    sector_syms = {name: ysym for name, (ysym, _) in defaults.SECTORS.items()}
+    panel = panel_fn([defaults.BENCHMARK_SYMBOL, *sector_syms.values()],
+                     refresh=refresh)
+    if defaults.BENCHMARK_SYMBOL not in panel.columns:
+        return {}
+    bench = panel[defaults.BENCHMARK_SYMBOL].dropna()
+    trails = {}
+    for name, sym in sector_syms.items():
+        if sym not in panel.columns:
+            continue
+        rs = rrg.rs_line(panel[sym].dropna(), bench)
+        trail = rrg.rrg_trail(rs, w, points=points)
+        if not trail.empty:
+            trails[name] = trail
+    return trails

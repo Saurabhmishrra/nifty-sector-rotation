@@ -93,3 +93,33 @@ def test_no_look_ahead_truncation_invariance():
     ratio_series = rrg.rs_ratio(rrg.rs_line(closes["LEAD"], bench), 21)
     ratio_series_cut = rrg.rs_ratio(rrg.rs_line(closes["LEAD"].iloc[:250], bench.iloc[:250]), 21)
     assert ratio_series.iloc[249] == pytest.approx(ratio_series_cut.iloc[-1])
+
+
+def test_rrg_trail_returns_requested_points_ending_at_now():
+    closes, bench = _synthetic_panel()
+    rs = rrg.rs_line(closes["LEAD"], bench)
+    trail = rrg.rrg_trail(rs, window=21, points=6, step=5)
+    assert list(trail.columns) == ["ratio", "mom"]
+    assert len(trail) == 6
+    assert trail.index.is_monotonic_increasing
+    full_ratio = rrg.rs_ratio(rs, 21)
+    full_mom = rrg.rs_momentum(full_ratio, 21)
+    assert trail["ratio"].iloc[-1] == pytest.approx(full_ratio.iloc[-1])
+    assert trail["mom"].iloc[-1] == pytest.approx(full_mom.iloc[-1])
+
+
+def test_rrg_trail_degrades_when_history_is_short():
+    # 65 bars leaves ~15 usable RRG observations, so a 5-bar sampling step
+    # cannot fill 6 points. It must return fewer, not raise or pad.
+    closes, bench = _synthetic_panel(n=65)
+    rs = rrg.rs_line(closes["LEAD"], bench)
+    trail = rrg.rrg_trail(rs, window=21, points=6, step=5)
+    assert 0 < len(trail) < 6
+
+
+def test_rrg_trail_empty_when_no_usable_history():
+    closes, bench = _synthetic_panel(n=10)
+    rs = rrg.rs_line(closes["LEAD"], bench)
+    trail = rrg.rrg_trail(rs, window=21, points=6, step=5)
+    assert trail.empty
+    assert list(trail.columns) == ["ratio", "mom"]
