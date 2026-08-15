@@ -98,3 +98,20 @@ NSE_RETRY_SLEEP = 0.5
 FETCH_SLEEP = 0.35           # polite delay between NSE downloads, seconds
 INDEX_FETCH_SLEEP = 0.05     # one small public archive file per session
 CONSTITUENTS_MAX_AGE_DAYS = 7
+
+# --- Hardening (external review, 2026-08-15) ---
+# Percentile ranks over a tiny cohort are degenerate: a lone survivor that is
+# worst on every axis still scores 1.000. Refuse to rank below this.
+MIN_COHORT = 5
+# Fraction of a sector's constituent list that must be priced before ranking.
+MIN_PRICED_COVERAGE = 0.6
+# A "20-session" delivery average must not silently span a much longer stretch.
+DELIVERY_MAX_GAP_BDAYS = 3
+# Minimum plausible row count for a real EQ bhavcopy payload.
+MIN_BHAV_ROWS = 500
+# Rate-limit backoff.
+RATE_LIMIT_RETRIES = 3
+RATE_LIMIT_BASE_SLEEP = 1.5
+RATE_LIMIT_MAX_SLEEP = 30.0
+# Published-bundle contract version.
+BUNDLE_SCHEMA = 1

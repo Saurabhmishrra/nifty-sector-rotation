@@ -21,16 +21,27 @@ def build_bundle(root, *, scan_fn=pipeline.sector_scan,
                  drill_fn=pipeline.sector_drill,
                  growth_fn=pipeline.sector_growth) -> dict:
     scan = scan_fn(refresh=False)
+    if scan.attrs.get("stale"):
+        raise RuntimeError(
+            f"refusing to publish a stale scan: benchmark is "
+            f"{scan.attrs.get('benchmark_lag_bdays')} business day(s) behind "
+            f"the expected session")
     trails_by_window = {w: trails_fn(window=w) for w in defaults.RRG_WINDOWS}
     drills = {}
+    unavailable: dict[str, str] = {}
     for sector in defaults.SECTORS:
         try:
-            drills[sector] = drill_fn(sector, include_delivery=True)
+            frame = drill_fn(sector, include_delivery=True)
         except Exception as exc:                  # noqa: BLE001
             print(f"warning: drill {sector} failed: {exc}")
+            unavailable[sector] = str(exc)
             continue
+        if frame is None or frame.empty:
+            unavailable[sector] = "no rankable constituents"
+            continue
+        drills[sector] = frame
     publish_store.write_bundle(Path(root), scan, trails_by_window, drills,
-                               growth=growth_fn())
+                               growth=growth_fn(), unavailable=unavailable)
     return publish_store.read_manifest(Path(root))
 
 

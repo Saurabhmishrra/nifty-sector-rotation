@@ -222,8 +222,20 @@ def main():
         else:
             scored = _drill(sector, include_delivery, code_version)
         if scored.empty:
-            st.info(f"{sector}: nothing to rank — no history, or no "
-                    f"constituent cleared the liquidity filter.")
+            reason = ""
+            if deployed:
+                try:
+                    reason = publish_store.read_manifest(
+                        PUBLISH_DIR).get("unavailable", {}).get(sector, "")
+                except Exception:                       # noqa: BLE001
+                    reason = ""
+            if reason:
+                st.warning(f"{sector}: not published in today's bundle "
+                           f"({reason}). Showing nothing rather than "
+                           f"yesterday's ranking.")
+            else:
+                st.info(f"{sector}: nothing to rank — no history, or no "
+                        f"constituent cleared the liquidity filter.")
         else:
             stock_frame, stock_config = tables.stock_table(scored)
             st.dataframe(stock_frame, column_config=stock_config,
