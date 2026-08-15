@@ -98,26 +98,9 @@ def test_cached_wrappers_take_the_code_version(app_module):
             f"{wrapped.__name__} must take code_version so edits invalidate the cache")
 
 
-def test_rrg_figure_shades_four_quadrants(app_module):
-    fig = app_module.rrg_figure(_snap(), "medium")
-    rects = [s for s in fig.layout.shapes if s.type == "rect"]
-    assert len(rects) == 4          # plus the two centerline shapes
-    labels = {a.text for a in fig.layout.annotations}
-    assert labels == {"Leading", "Weakening", "Lagging", "Improving"}
-    # every sector plotted
-    assert set(fig.data[0].text) == {"IT", "METAL"}
-
-
-def test_rrg_figure_axes_always_span_the_centerline(app_module):
-    # all sectors on one side must still show the full quadrant map
-    snap = _snap()
-    snap[["ratio_medium", "mom_medium"]] = 105.0
-    fig = app_module.rrg_figure(snap, "medium")
-    rects = [s for s in fig.layout.shapes if s.type == "rect"]
-    xs = [s.x0 for s in rects] + [s.x1 for s in rects]
-    ys = [s.y0 for s in rects] + [s.y1 for s in rects]
-    assert min(xs) < 100.0 < max(xs)
-    assert min(ys) < 100.0 < max(ys)
+# The figure moved to viz/rrg_chart.py; both of its guarantees — four shaded
+# quadrants, and axes that always span the centerline — are covered by
+# tests/test_viz_rrg_chart.py.
 
 
 def test_refresh_calls_are_not_cached_by_boolean_argument():

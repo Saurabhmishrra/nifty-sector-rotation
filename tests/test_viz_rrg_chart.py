@@ -1,0 +1,91 @@
+import pandas as pd
+
+from viz import rrg_chart
+from viz.theme import QUADRANT_COLOR
+
+
+def _snap():
+    return pd.DataFrame(
+        {"ratio_medium": [102.0, 98.0, 100.0],
+         "mom_medium": [101.0, 98.5, 100.0],
+         "quadrant_medium": ["Leading", "Lagging", "Neutral"],
+         "mixed": [False, True, False]},
+        index=["IT", "METAL", "FMCG"])
+
+
+def _trail():
+    return pd.DataFrame({"ratio": [101.0, 101.5, 102.0],
+                         "mom": [100.2, 100.6, 101.0]},
+                        index=pd.bdate_range("2026-07-01", periods=3))
+
+
+def _marker_trace(fig):
+    return next(t for t in fig.data if t.mode and "markers" in t.mode)
+
+
+def test_four_quadrant_regions_are_shaded():
+    fig = rrg_chart.rrg_figure(_snap(), "medium")
+    rects = [s for s in fig.layout.shapes if s.type == "rect"]
+    assert len([r for r in rects if r.layer == "below"]) >= 4
+
+
+def test_quadrants_are_labelled_in_plain_english():
+    fig = rrg_chart.rrg_figure(_snap(), "medium")
+    text = " ".join(a.text for a in fig.layout.annotations)
+    for plain in ("AHEAD & SPEEDING UP", "AHEAD BUT FADING",
+                  "BEHIND BUT TURNING", "BEHIND & SLIPPING"):
+        assert plain in text
+
+
+def test_mixed_rows_render_hollow_and_confirmed_rows_filled():
+    fig = rrg_chart.rrg_figure(_snap(), "medium")
+    trace = _marker_trace(fig)
+    face = dict(zip(trace.text, trace.marker.color))
+    assert face["METAL"] == "rgba(0,0,0,0)"           # hollow: mixed flag set
+    assert face["IT"] == QUADRANT_COLOR["Leading"]     # filled: agrees
+
+
+def test_neutral_row_uses_the_neutral_colour():
+    fig = rrg_chart.rrg_figure(_snap(), "medium")
+    trace = _marker_trace(fig)
+    edge = dict(zip(trace.text, trace.marker.line.color))
+    assert edge["FMCG"] == QUADRANT_COLOR["Neutral"]
+
+
+def test_trails_are_drawn_only_when_supplied():
+    without = rrg_chart.rrg_figure(_snap(), "medium")
+    with_trail = rrg_chart.rrg_figure(_snap(), "medium", trails={"IT": _trail()})
+    assert len(with_trail.data) > len(without.data)
+    assert any(t.mode == "lines" for t in with_trail.data)
+
+
+def test_highlight_dims_the_others():
+    fig = rrg_chart.rrg_figure(_snap(), "medium",
+                               trails={"IT": _trail(), "METAL": _trail()},
+                               highlight="IT")
+    widths = {t.name: t.line.width for t in fig.data if t.mode == "lines"}
+    assert widths["trail-IT"] > widths["trail-METAL"]
+
+
+def test_axis_titles_explain_the_centerline():
+    fig = rrg_chart.rrg_figure(_snap(), "medium")
+    assert "100" in fig.layout.xaxis.title.text
+    assert "MOMENTUM" in fig.layout.yaxis.title.text
+
+
+def test_axes_always_span_the_centerline():
+    # all sectors on one side must still show the full quadrant map
+    snap = _snap()
+    snap[["ratio_medium", "mom_medium"]] = 105.0
+    fig = rrg_chart.rrg_figure(snap, "medium")
+    rects = [s for s in fig.layout.shapes if s.type == "rect"]
+    xs = [s.x0 for s in rects] + [s.x1 for s in rects]
+    ys = [s.y0 for s in rects] + [s.y1 for s in rects]
+    assert min(xs) < 100.0 < max(xs)
+    assert min(ys) < 100.0 < max(ys)
+
+
+def test_empty_snapshot_does_not_raise():
+    empty = _snap().iloc[0:0]
+    fig = rrg_chart.rrg_figure(empty, "medium")
+    assert fig is not None
