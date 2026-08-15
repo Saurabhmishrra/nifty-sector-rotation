@@ -85,6 +85,41 @@ def test_freshness_degrades_when_as_of_is_missing(app_module):
     assert degraded
 
 
+def test_deployed_reads_env(app_module, monkeypatch):
+    monkeypatch.delenv("SR_DEPLOYED", raising=False)
+    assert app_module._deployed() is False
+    monkeypatch.setenv("SR_DEPLOYED", "1")
+    assert app_module._deployed() is True
+    monkeypatch.setenv("SR_DEPLOYED", "0")
+    assert app_module._deployed() is False
+
+
+def test_published_readers_take_generated_at_cache_key(app_module):
+    import inspect
+    for fn in (app_module._scan_published, app_module._trails_published,
+               app_module._drill_published):
+        wrapped = getattr(fn, "__wrapped__", fn)
+        assert "generated_at" in inspect.signature(wrapped).parameters, (
+            f"{wrapped.__name__} must key its cache on the manifest timestamp")
+
+
+def test_deploy_mode_never_calls_pipeline(app_module, monkeypatch, tmp_path):
+    """In deploy mode the data path must be publish_store, not pipeline."""
+    import publish_store as ps
+    snap = _snap()
+    snap.attrs.update({"as_of": pd.Timestamp("2026-08-14"),
+                       "coverage": 16, "universe": 16})
+    ps.write_bundle(tmp_path, snap, {"medium": {}}, {})
+    monkeypatch.setattr(app_module, "PUBLISH_DIR", tmp_path)
+    monkeypatch.setattr(app_module.pipeline, "sector_scan",
+                        lambda **k: (_ for _ in ()).throw(
+                            AssertionError("pipeline called in deploy mode")))
+    app_module._scan_published.clear()
+    got = app_module._scan_published(ps.read_manifest(tmp_path)["generated_at"])
+    assert got.loc["IT", "ratio_medium"] == 102.0
+    assert got.attrs["coverage"] == 16
+
+
 def test_code_version_tracks_the_modules_that_build_cached_frames(app_module, tmp_path):
     """st.cache_data keys on the decorated function's own code and arguments —
     never on the functions it calls. A live server therefore keeps serving

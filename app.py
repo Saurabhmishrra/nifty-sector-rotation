@@ -7,14 +7,27 @@ Composition only — every figure, string, and table shape lives in viz/.
 from __future__ import annotations
 
 import hashlib
+import os
 
 import pandas as pd
 import streamlit as st
 
 import pipeline
+import publish_store
 from config import defaults
 from viz import copy as C
 from viz import rrg_chart, summary, tables, theme
+
+PUBLISH_DIR = defaults.PROJECT_ROOT / "publish"
+
+
+def _deployed() -> bool:
+    """Deploy mode: read the committed publish/ bundle, never fetch.
+
+    Set SR_DEPLOYED = "1" in the Streamlit Cloud app's Secrets — Community
+    Cloud exposes secrets as environment variables.
+    """
+    return os.environ.get("SR_DEPLOYED", "").strip().lower() not in ("", "0", "false")
 
 # Modules whose code determines the shape of the cached frames.
 _CACHED_SOURCES = (
@@ -53,6 +66,23 @@ def _drill(sector: str, include_delivery: bool, code_version: str) -> pd.DataFra
 @st.cache_data(ttl=3600)
 def _trails(window: str, code_version: str) -> dict:
     return pipeline.sector_trails(window=window)
+
+
+# Deploy-mode readers: keyed on the manifest's generated_at so a data push
+# invalidates the cache; short TTL so a redeployed container notices too.
+@st.cache_data(ttl=600)
+def _scan_published(generated_at: str) -> pd.DataFrame:
+    return publish_store.read_scan(PUBLISH_DIR)
+
+
+@st.cache_data(ttl=600)
+def _trails_published(window: str, generated_at: str) -> dict:
+    return publish_store.read_trails(PUBLISH_DIR, window)
+
+
+@st.cache_data(ttl=600)
+def _drill_published(sector: str, generated_at: str) -> pd.DataFrame:
+    return publish_store.read_drill(PUBLISH_DIR, sector)
 
 
 def freshness(snap) -> tuple[str, bool]:
@@ -96,19 +126,33 @@ def _render_legend() -> None:
 def main():
     st.set_page_config(page_title="Sector Rotation", layout="wide")
 
-    refresh = st.sidebar.button("Refresh data")
+    deployed = _deployed()
     window = st.sidebar.selectbox("Time frame", list(defaults.RRG_WINDOWS), index=1)
     show_trails = st.sidebar.checkbox("Show rotation trails", value=True)
-    include_delivery = st.sidebar.checkbox("Include delivery %", value=True)
 
-    code_version = _code_version()
-    if refresh:
-        _scan.clear()
-        _drill.clear()
-        _trails.clear()
-        snap = pipeline.sector_scan(refresh=True, capture_membership=True)
+    generated_at = ""
+    if deployed:
+        refresh = False
+        include_delivery = True
+        code_version = ""
+        st.sidebar.caption("Data updates daily after market close (IST).")
+        try:
+            generated_at = publish_store.read_manifest(PUBLISH_DIR)["generated_at"]
+        except FileNotFoundError:
+            st.error("No published data yet — run scripts/publish.py and push.")
+            return
+        snap = _scan_published(generated_at)
     else:
-        snap = _scan(code_version)
+        refresh = st.sidebar.button("Refresh data")
+        include_delivery = st.sidebar.checkbox("Include delivery %", value=True)
+        code_version = _code_version()
+        if refresh:
+            _scan.clear()
+            _drill.clear()
+            _trails.clear()
+            snap = pipeline.sector_scan(refresh=True, capture_membership=True)
+        else:
+            snap = _scan(code_version)
 
     caption, degraded = freshness(snap)
     st.markdown(theme.page_css(degraded), unsafe_allow_html=True)
@@ -125,7 +169,12 @@ def main():
     st.divider()
 
     highlight = st.selectbox("Highlight a sector", ["All"] + list(snap.index))
-    trails = _trails(window, code_version) if show_trails else None
+    if not show_trails:
+        trails = None
+    elif deployed:
+        trails = _trails_published(window, generated_at)
+    else:
+        trails = _trails(window, code_version)
     st.plotly_chart(
         rrg_chart.rrg_figure(snap, window, trails=trails,
                              highlight=None if highlight == "All" else highlight),
@@ -140,9 +189,13 @@ def main():
     st.subheader("Inside a sector")
     sector = st.selectbox("Sector", list(snap.index), key="drill")
     if sector:
-        scored = (pipeline.sector_drill(sector, refresh=True,
-                                        include_delivery=include_delivery)
-                  if refresh else _drill(sector, include_delivery, code_version))
+        if deployed:
+            scored = _drill_published(sector, generated_at)
+        elif refresh:
+            scored = pipeline.sector_drill(sector, refresh=True,
+                                           include_delivery=include_delivery)
+        else:
+            scored = _drill(sector, include_delivery, code_version)
         if scored.empty:
             st.info(f"{sector}: nothing to rank — no history, or no "
                     f"constituent cleared the liquidity filter.")
