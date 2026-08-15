@@ -54,6 +54,13 @@ FRESHNESS_OK = "Prices as of {date}  ·  coverage {coverage}"
 FRESHNESS_LAGGING = "Prices as of {date} — a session behind  ·  coverage {coverage}"
 FRESHNESS_STALE = "STALE — prices as of {date}  ·  coverage {coverage}"
 
+GROWTH_HEADING = "How much each sector actually gained"
+GROWTH_BLURB = ("Plain returns against the market — not a signal, just what "
+                "has been working. Positive means it beat the Nifty 500 over "
+                "that stretch.")
+HORIZON_LABELS = {"1M": "1 month", "3M": "3 months",
+                  "6M": "6 months", "12M": "12 months"}
+
 HEADLINE_FASTEST = "FASTEST RIGHT NOW"
 HEADLINE_ROTATING_IN = "ROTATING IN"
 HEADLINE_LOSING_STEAM = "LOSING STEAM"

@@ -79,3 +79,18 @@ def test_manifest_has_generated_at_and_missing_bundle_raises(tmp_path):
     assert m["sectors"] == ["IT"]
     with pytest.raises(FileNotFoundError):
         ps.read_manifest(tmp_path / "nowhere")
+
+
+def test_growth_round_trip(tmp_path):
+    excess = pd.DataFrame({"1M": [0.02], "3M": [0.05]}, index=["IT"])
+    bench = pd.Series({"1M": 0.01, "3M": 0.03})
+    ps.write_bundle(tmp_path, _scan(), {"medium": {}}, {}, growth=(excess, bench))
+    back_excess, back_bench = ps.read_growth(tmp_path)
+    assert back_excess.loc["IT", "3M"] == 0.05
+    assert back_bench["1M"] == 0.01
+
+
+def test_read_growth_on_a_bundle_without_it_is_empty(tmp_path):
+    _write(tmp_path)
+    excess, bench = ps.read_growth(tmp_path)
+    assert excess.empty and bench.empty

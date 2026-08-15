@@ -90,6 +90,13 @@ below them shows the detail.
   arriving in a quadrant or leaving it. All sixteen trails at once are texture,
   not information — pick a sector in "Highlight a sector" to bring one forward.
 
+Under the map, **How much each sector actually gained** shows plain excess
+returns over 1, 3, 6 and 12 months — positive means it beat the Nifty 500 over
+that stretch, and the caption gives the market's own return for each horizon.
+This is context, not signal: nothing is scored or ranked from it, which is why
+it carries no validation caveat. A horizon shows `—` until the cache holds
+enough history (12 months needs ~253 daily index files).
+
 Colour is strict: green is ahead and extending, amber ahead but fading, blue
 behind but turning, red behind and slipping, grey inside the neutral band.
 Greys and teals are structure — axes, rails, the centerline — and never carry

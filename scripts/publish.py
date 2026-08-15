@@ -18,7 +18,8 @@ from config import defaults                       # noqa: E402
 
 def build_bundle(root, *, scan_fn=pipeline.sector_scan,
                  trails_fn=pipeline.sector_trails,
-                 drill_fn=pipeline.sector_drill) -> dict:
+                 drill_fn=pipeline.sector_drill,
+                 growth_fn=pipeline.sector_growth) -> dict:
     scan = scan_fn(refresh=False)
     trails_by_window = {w: trails_fn(window=w) for w in defaults.RRG_WINDOWS}
     drills = {}
@@ -28,7 +29,8 @@ def build_bundle(root, *, scan_fn=pipeline.sector_scan,
         except Exception as exc:                  # noqa: BLE001
             print(f"warning: drill {sector} failed: {exc}")
             continue
-    publish_store.write_bundle(Path(root), scan, trails_by_window, drills)
+    publish_store.write_bundle(Path(root), scan, trails_by_window, drills,
+                               growth=growth_fn())
     return publish_store.read_manifest(Path(root))
 
 

@@ -16,6 +16,7 @@ import pipeline
 import publish_store
 from config import defaults
 from viz import copy as C
+from viz import growth as growth_view
 from viz import rrg_chart, summary, tables, theme
 
 PUBLISH_DIR = defaults.PROJECT_ROOT / "publish"
@@ -70,9 +71,19 @@ def _trails(window: str, code_version: str) -> dict:
 
 # Deploy-mode readers: keyed on the manifest's generated_at so a data push
 # invalidates the cache; short TTL so a redeployed container notices too.
+@st.cache_data(ttl=3600)
+def _growth(code_version: str):
+    return pipeline.sector_growth()
+
+
 @st.cache_data(ttl=600)
 def _scan_published(generated_at: str) -> pd.DataFrame:
     return publish_store.read_scan(PUBLISH_DIR)
+
+
+@st.cache_data(ttl=600)
+def _growth_published(generated_at: str):
+    return publish_store.read_growth(PUBLISH_DIR)
 
 
 @st.cache_data(ttl=600)
@@ -150,6 +161,7 @@ def main():
             _scan.clear()
             _drill.clear()
             _trails.clear()
+            _growth.clear()
             snap = pipeline.sector_scan(refresh=True, capture_membership=True)
         else:
             snap = _scan(code_version)
@@ -185,6 +197,19 @@ def main():
     st.subheader("Every sector")
     frame, config = tables.sector_table(snap, window)
     st.dataframe(frame, column_config=config, use_container_width=True)
+
+    st.subheader(C.GROWTH_HEADING)
+    st.caption(C.GROWTH_BLURB)
+    excess, bench_ret = (_growth_published(generated_at) if deployed
+                         else _growth(code_version))
+    if excess.empty:
+        st.info("Not enough history yet for the growth view.")
+    else:
+        st.dataframe(growth_view.style_growth(growth_view.growth_table(excess)),
+                     use_container_width=True)
+        market_line = growth_view.market_caption(bench_ret)
+        if market_line:
+            st.caption(market_line)
 
     st.subheader("Inside a sector")
     sector = st.selectbox("Sector", list(snap.index), key="drill")

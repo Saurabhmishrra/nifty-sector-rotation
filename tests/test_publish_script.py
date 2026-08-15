@@ -28,9 +28,14 @@ def _drill(sector, **kwargs):
     return pd.DataFrame({"composite": [0.9]}, index=["INFY"])
 
 
+def _growth(**kwargs):
+    return (pd.DataFrame({"1M": [0.01], "3M": [0.04]}, index=["IT"]),
+            pd.Series({"1M": 0.005, "3M": 0.02}))
+
+
 def test_build_bundle_writes_all_windows_and_sectors(tmp_path):
     publish_script.build_bundle(tmp_path, scan_fn=_scan, trails_fn=_trails,
-                                drill_fn=_drill)
+                                drill_fn=_drill, growth_fn=_growth)
     manifest = ps.read_manifest(tmp_path)
     assert manifest["coverage"] == 16
     assert set(manifest["sectors"]) == set(defaults.SECTORS)
@@ -38,6 +43,8 @@ def test_build_bundle_writes_all_windows_and_sectors(tmp_path):
         assert (tmp_path / f"trails_{window}.csv").exists()
     assert ps.read_scan(tmp_path).loc["IT", "ratio_medium"] == 102.0
     assert ps.read_drill(tmp_path, "AUTO").loc["INFY", "composite"] == 0.9
+    excess, bench = ps.read_growth(tmp_path)
+    assert excess.loc["IT", "3M"] == 0.04 and bench["1M"] == 0.005
 
 
 def test_build_bundle_survives_one_failing_drill(tmp_path):
@@ -47,6 +54,6 @@ def test_build_bundle_survives_one_failing_drill(tmp_path):
         return _drill(sector)
 
     manifest = publish_script.build_bundle(
-        tmp_path, scan_fn=_scan, trails_fn=_trails, drill_fn=flaky_drill)
+        tmp_path, scan_fn=_scan, trails_fn=_trails, drill_fn=flaky_drill, growth_fn=_growth)
     assert "MEDIA" not in manifest["sectors"]
     assert len(manifest["sectors"]) == len(defaults.SECTORS) - 1

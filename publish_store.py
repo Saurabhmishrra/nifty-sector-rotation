@@ -17,7 +17,8 @@ _MANIFEST = "manifest.json"
 
 def write_bundle(root: Path, scan: pd.DataFrame,
                  trails_by_window: dict[str, dict[str, pd.DataFrame]],
-                 drills: dict[str, pd.DataFrame]) -> None:
+                 drills: dict[str, pd.DataFrame],
+                 growth: tuple[pd.DataFrame, pd.Series] | None = None) -> None:
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     scan.to_csv(root / "scan.csv")
@@ -27,6 +28,10 @@ def write_bundle(root: Path, scan: pd.DataFrame,
         stacked.to_csv(root / f"trails_{window}.csv")
     for sector, frame in drills.items():
         frame.to_csv(root / f"drill_{sector}.csv")
+    if growth is not None:
+        excess, bench_ret = growth
+        excess.to_csv(root / "growth.csv")
+        bench_ret.to_frame("value").to_csv(root / "growth_benchmark.csv")
     manifest = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "as_of": str(scan.attrs.get("as_of", "")),
@@ -68,6 +73,19 @@ def read_trails(root: Path, window: str) -> dict[str, pd.DataFrame]:
         return {}
     return {sector: frame.droplevel("sector")
             for sector, frame in stacked.groupby(level="sector")}
+
+
+def read_growth(root: Path) -> tuple[pd.DataFrame, pd.Series]:
+    """Empty pair when absent, so a bundle published before the growth strip
+    existed still renders the rest of the page."""
+    excess_path = Path(root) / "growth.csv"
+    bench_path = Path(root) / "growth_benchmark.csv"
+    if not excess_path.exists():
+        return pd.DataFrame(), pd.Series(dtype=float)
+    excess = pd.read_csv(excess_path, index_col=0)
+    bench = (pd.read_csv(bench_path, index_col=0)["value"]
+             if bench_path.exists() else pd.Series(dtype=float))
+    return excess, bench
 
 
 def read_drill(root: Path, sector: str) -> pd.DataFrame:
