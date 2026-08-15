@@ -78,7 +78,7 @@ ADTV_WINDOW = 20
 # The current RRG needs 157 observations for the 63-day ratio + momentum.
 # One NSE daily archive contains every index, so this restores all 16 sectors
 # with a single shared backfill.
-INDEX_LOOKBACK_BDAYS = 260
+INDEX_LOOKBACK_BDAYS = 300   # 12M growth needs 253 bars; 300 leaves headroom
 MAX_PRICE_LAG_BDAYS = 0
 VALIDATION_COST_BPS = 10.0
 

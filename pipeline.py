@@ -6,7 +6,7 @@ import pandas as pd
 
 from config import defaults
 from data_layer import market, nse, yahoo
-from engine import moneyflow, rrg, scorer
+from engine import growth, moneyflow, rrg, scorer
 
 
 def _min_history() -> int:
@@ -202,3 +202,22 @@ def sector_trails(*, window: str | None = None, points: int = 6,
         if not trail.empty:
             trails[name] = trail
     return trails
+
+
+def sector_growth(*, refresh: bool = False,
+                  panel_fn=market.close_panel) -> tuple[pd.DataFrame, pd.Series]:
+    """Plain excess return per sector over 1M/3M/6M/12M.
+
+    Display context only — nothing ranks or scores off this. Reads the same
+    cached close panel as `sector_scan`, so it never fetches.
+    """
+    sector_syms = {name: ysym for name, (ysym, _) in defaults.SECTORS.items()}
+    panel = panel_fn([defaults.BENCHMARK_SYMBOL, *sector_syms.values()],
+                     refresh=refresh)
+    if defaults.BENCHMARK_SYMBOL not in panel.columns:
+        return pd.DataFrame(), pd.Series(dtype=float)
+    bench = panel[defaults.BENCHMARK_SYMBOL].dropna()
+    present = {name: s for name, s in sector_syms.items() if s in panel.columns}
+    closes = panel[list(present.values())].copy()
+    closes.columns = list(present.keys())
+    return growth.excess_returns(closes, bench), growth.benchmark_returns(bench)

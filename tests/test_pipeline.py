@@ -199,3 +199,38 @@ def test_sector_trails_one_frame_per_sector():
     for frame in trails.values():
         assert list(frame.columns) == ["ratio", "mom"]
         assert len(frame) <= 4
+
+
+def _growth_panel(n=300):
+    """Multiplicative drift, unlike _sector_panel whose quadratic term turns
+    prices negative at large t — fine for RRG z-scores, meaningless for the
+    raw returns the growth strip computes."""
+    idx = _dates(n)
+    t = np.arange(n, dtype=float)
+    bench = 100.0 * (1.0005 ** t)
+    return pd.DataFrame({defaults.BENCHMARK_SYMBOL: bench,
+                         defaults.SECTORS["IT"][0]: 100.0 * (1.0010 ** t),
+                         defaults.SECTORS["METAL"][0]: 100.0 * (1.0002 ** t)},
+                        index=idx)
+
+
+def test_sector_growth_returns_excess_and_benchmark():
+    panel = _growth_panel()
+
+    def fake_panel(symbols, *, refresh=False):
+        return panel[[s for s in symbols if s in panel.columns]]
+
+    excess, bench_ret = pipeline.sector_growth(panel_fn=fake_panel)
+    assert set(excess.index) == {"IT", "METAL"}
+    assert list(excess.columns) == ["1M", "3M", "6M", "12M"]
+    assert list(bench_ret.index) == ["1M", "3M", "6M", "12M"]
+    # IT is the convex outperformer in this fixture, METAL the laggard
+    assert excess.loc["IT", "3M"] > 0 > excess.loc["METAL", "3M"]
+
+
+def test_sector_growth_without_benchmark_is_empty_not_a_crash():
+    def no_bench(symbols, *, refresh=False):
+        return pd.DataFrame()
+
+    excess, bench_ret = pipeline.sector_growth(panel_fn=no_bench)
+    assert excess.empty and bench_ret.empty
