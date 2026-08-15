@@ -12,7 +12,11 @@ from viz.theme import MONO, PALETTE, QUADRANT_COLOR, fill
 # Sixteen trails at full strength is spaghetti, so the resting state is
 # texture: every trail faint. Highlighting one is what makes it readable.
 _TRAIL_WIDTH = {"highlighted": 2.4, "resting": 1.0, "dimmed": 0.7}
-_TRAIL_ALPHA = {"highlighted": 0.85, "resting": 0.22, "dimmed": 0.07}
+# `dimmed` used to be 0.07, which was right when "nothing highlighted" was the
+# normal state and dimming was the exception. A sector is always in focus now,
+# so 0.07 would erase the other fifteen paths entirely instead of leaving them
+# as the context that makes the bright one mean something.
+_TRAIL_ALPHA = {"highlighted": 0.85, "resting": 0.22, "dimmed": 0.13}
 
 
 def _bounds(values: pd.Series, floor: float, ceil: float, pad: float):
@@ -86,20 +90,24 @@ def rrg_figure(snap: pd.DataFrame, window: str,
                       width=_TRAIL_WIDTH[state], shape="linear"),
             hoverinfo="skip", showlegend=False))
 
-    face, edge = [], []
+    # Dots never dim. Sixteen labelled positions *are* the map, and one sector
+    # is always in focus now that a single control drives this and the stock
+    # table, so subtractive emphasis would leave fifteen sectors permanently
+    # washed out. Focus is additive instead: the chosen sector's dot grows.
+    # Trails still dim — that is where the spaghetti was.
+    face, edge, sizes = [], [], []
     for name in snap.index:
         color = QUADRANT_COLOR.get(quadrants.loc[name], PALETTE["neutral"])
-        dim = highlight is not None and name != highlight
-        edge.append(fill(color, 0.35) if dim else color)
-        face.append("rgba(0,0,0,0)" if mixed.loc[name]
-                    else (fill(color, 0.35) if dim else color))
+        edge.append(color)
+        face.append("rgba(0,0,0,0)" if mixed.loc[name] else color)
+        sizes.append(20 if name == highlight else 12)
 
     fig.add_trace(go.Scatter(
         x=x, y=y, mode="markers+text",
         text=[C.sector_name(k) for k in snap.index],
         textposition="top center", name="sectors", showlegend=False,
         textfont=dict(family=MONO, size=11, color=PALETTE["text"]),
-        marker=dict(size=13, color=face, line=dict(color=edge, width=2)),
+        marker=dict(size=sizes, color=face, line=dict(color=edge, width=2)),
         customdata=[[C.quadrant_copy(q).plain] for q in quadrants],
         hovertemplate="<b>%{text}</b><br>%{customdata[0]}"
                       "<br>strength %{x:.2f} · momentum %{y:.2f}<extra></extra>"))

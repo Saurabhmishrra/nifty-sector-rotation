@@ -111,3 +111,25 @@ def test_empty_snapshot_does_not_raise():
     empty = _snap().iloc[0:0]
     fig = rrg_chart.rrg_figure(empty, "medium")
     assert fig is not None
+
+
+def test_focus_grows_a_dot_and_never_dims_the_others():
+    """Sixteen labelled positions are the map. One sector is always in focus
+    now that a single control drives the chart and the stock table, so
+    subtractive emphasis would leave fifteen sectors permanently washed out."""
+    fig = rrg_chart.rrg_figure(_snap(), "medium", highlight="IT")
+    dots = [t for t in fig.data if t.mode == "markers+text"][0]
+    sizes = dict(zip(dots.text, dots.marker.size))
+    assert sizes["IT"] > sizes["Metals"]
+    # every outline stays a solid hue; a faded dot would be an rgba(...,0.35)
+    assert all(str(c).startswith("#") for c in dots.marker.line.color)
+
+
+def test_unfocused_trails_stay_visible_as_context():
+    """0.07 alpha erased them outright once focus became the normal state."""
+    fig = rrg_chart.rrg_figure(_snap(), "medium",
+                               trails={"IT": _trail(), "METAL": _trail()},
+                               highlight="IT")
+    alphas = {t.name: float(t.line.color.rsplit(",", 1)[1].rstrip(")"))
+              for t in fig.data if t.mode == "lines"}
+    assert alphas["trail-IT"] > alphas["trail-METAL"] >= 0.1

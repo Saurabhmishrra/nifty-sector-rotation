@@ -46,14 +46,27 @@ def page_css(degraded: bool = False) -> str:
         degrade = ".stApp { filter: saturate(0.35); }"
     return f"""<style>
     .stApp {{ background: {PALETTE['bg']}; color: {PALETTE['text']}; }}
-    .block-container {{ padding-top: 2.5rem; max-width: 1500px; }}
-    h1 {{
-        font-family: {MONO}; letter-spacing: 0.02em;
-        color: {PALETTE['text']} !important; margin-bottom: 0.1rem;
+    /* 1500px put the centred masthead half a screen away from a left-aligned
+       heading, and gave four six-character percentages a fifth of the page
+       each. A narrower column keeps both on one visual axis. */
+    .block-container {{ padding-top: 1.8rem; max-width: 1180px; }}
+
+    /* Monospace is for things that are read as data — figures, dates, counts,
+       tags. Never for names: "Consumer Durables" is a proper noun, and it was
+       the most prominent mono text on the page. Headings are left to
+       Streamlit's own face; the mono rules that used to sit here never
+       applied, because Streamlit's heading styles win on specificity. */
+    h1, h2, h3 {{ color: {PALETTE['text']} !important; }}
+
+    /* Section headings get the same left rule the cards carry, so a heading
+       reads as the start of a block rather than as text stranded at the far
+       left of a wide page. */
+    .block-container h3 {{
+        position: relative; padding-left: 0.9rem; margin-top: 0.4rem;
     }}
-    h2, h3 {{
-        font-family: {MONO}; letter-spacing: 0.06em;
-        color: {PALETTE['text']} !important;
+    .block-container h3::before {{
+        content: ""; position: absolute; left: 0; top: 0.18em; bottom: 0.18em;
+        width: 3px; border-radius: 2px; background: {PALETTE['structure']};
     }}
     .cockpit-eyebrow {{
         font-family: {MONO}; font-size: 0.72rem; letter-spacing: 0.18em;
@@ -61,13 +74,13 @@ def page_css(degraded: bool = False) -> str:
     }}
     /* Centred masthead. The subtitle was set in letterspaced mono uppercase,
        which looked deliberate and read badly; sentence case is the job. */
-    .cockpit-header {{ text-align: center; margin-bottom: 1.6rem; }}
+    .cockpit-header {{ text-align: center; margin-bottom: 1.4rem; }}
     .cockpit-header h1 {{
-        font-size: clamp(1.8rem, 4vw, 3rem); margin: 0 0 0.35rem;
-        color: {PALETTE['text']};
+        font-size: clamp(1.5rem, 3vw, 2.1rem); margin: 0 0 0.2rem;
+        letter-spacing: -0.01em; color: {PALETTE['text']};
     }}
     .cockpit-header .cockpit-sub {{
-        color: {PALETTE['text_dim']}; font-size: 1rem; margin: 0 0 0.5rem;
+        color: {PALETTE['text_dim']}; font-size: 0.95rem; margin: 0 0 0.35rem;
     }}
     .cockpit-header .cockpit-freshness {{
         font-family: {MONO}; font-size: 0.78rem; color: {PALETTE['text_dim']};
@@ -99,9 +112,18 @@ def page_css(degraded: bool = False) -> str:
     }}
     /* push the note to the bottom so the explanations line up across cards */
     .cockpit-card .note {{ margin-top: auto; }}
+    /* Reserve two lines for the label. "STRONGEST RELATIVE TREND" wraps while
+       "ROTATING IN" does not, which started that card's value a line lower
+       than its neighbours' — the grid equalises card height, not the baselines
+       inside them. */
+    .cockpit-card .cockpit-eyebrow {{
+        display: block; min-height: 2.2em; line-height: 1.1;
+    }}
+    /* Sector names, not data — so the body face, and the weight the card's
+       whole job depends on. This was mono regular at 400. */
     .cockpit-card .value {{
-        font-family: {MONO}; font-size: 1.05rem; color: {PALETTE['text']};
-        margin-top: 0.35rem; line-height: 1.5;
+        font-size: 1.15rem; font-weight: 600; color: {PALETTE['text']};
+        margin-top: 0.3rem; line-height: 1.35; letter-spacing: -0.005em;
     }}
     .cockpit-card .note {{
         font-size: 0.78rem; color: {PALETTE['text_dim']}; padding-top: 0.5rem;

@@ -143,7 +143,16 @@ RAW_TOGGLE_LABEL = "Show raw numbers"
 RAW_TOGGLE_HELP = ("Adds the underlying RRG values (rescaled around 100), "
                    "CMF and delivery change in percentage points.")
 
-DRILL_HEADING = "Which stocks are leading"
+# One control governs the map and the stock table, so it is labelled for what
+# the reader gets, not for what it does to the chart. "Highlight" named a
+# visual effect and read as decorative; this names the outcome.
+FOCUS_LABEL = "Pick a sector"
+FOCUS_HELP = ("Grows it on the map, brightens its path, and lists its stocks "
+              "below. Opens on the strongest sector.")
+
+# The heading carries the choice, so the table never floats without saying
+# which sector it belongs to.
+DRILL_HEADING = "Leading stocks in {sector}"
 DRILL_BLURB = ("Ranked inside the sector, so a stock scores well on its own "
                "merit rather than because its whole sector is hot.")
 MAP_HEADING = "Where every sector sits"

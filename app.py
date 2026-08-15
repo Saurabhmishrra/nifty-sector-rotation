@@ -245,9 +245,17 @@ def main():
     keys = list(snap.index)                       # already sorted strongest-first
     st.subheader(C.MAP_HEADING)
     st.caption(C.MAP_BLURB)
-    highlight_labels = {"All sectors": None} | {C.sector_name(k): k for k in keys}
-    highlight = highlight_labels[
-        st.selectbox("Highlight", list(highlight_labels))]
+
+    # One control for the whole section. There used to be two sector dropdowns
+    # on the page — "Highlight" over the map and "Sector" over the stock table
+    # — which asked the reader to make the same choice twice and gave the first
+    # one nothing visible to do. This picks the sector once: it grows on the
+    # map, brightens its trail, and fills the table below.
+    labels = {C.sector_name(k): k for k in keys}
+    picked = (st.selectbox(C.FOCUS_LABEL, list(labels), key="focus",
+                           help=C.FOCUS_HELP) if labels else None)
+    sector = labels.get(picked) if picked else None
+    highlight = sector
     if not show_trails:
         trails = None
     elif deployed:
@@ -260,13 +268,9 @@ def main():
     _render_legend()
 
     st.divider()
-    st.subheader(C.DRILL_HEADING)
+    st.subheader(C.DRILL_HEADING.format(sector=picked) if picked
+                 else C.DRILL_HEADING.format(sector="this sector"))
     st.caption(C.DRILL_BLURB)
-    labels = {C.sector_name(k): k for k in keys}
-    picked = (st.selectbox("Sector", list(labels), key="drill",
-                           help="Opens on the strongest sector.")
-              if labels else None)
-    sector = labels.get(picked) if picked else None
     if sector:
         if deployed:
             scored = _drill_published(sector, generated_at)

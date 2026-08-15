@@ -182,12 +182,21 @@ def test_sections_run_map_then_stocks_then_growth():
     which is context rather than a signal, sits at the bottom.
     """
     tree = ast.parse(Path(PROJECT_ROOT / "app.py").read_text())
-    headings = [node.args[0].attr
-                for node in ast.walk(tree)
-                if isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "subheader"
-                and node.args and isinstance(node.args[0], ast.Attribute)]
+    calls = [node for node in ast.walk(tree)
+             if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Attribute)
+             and node.func.attr == "subheader"]
+    # ast.walk is breadth-first, so it does not yield source order — sort by
+    # position. Nor is the argument always a bare `C.NAME`: the drill heading
+    # is `C.DRILL_HEADING.format(sector=...)`, so look for the copy constant
+    # anywhere inside the argument.
+    headings = []
+    for call in sorted(calls, key=lambda n: (n.lineno, n.col_offset)):
+        names = [child.attr for arg in call.args for child in ast.walk(arg)
+                 if isinstance(child, ast.Attribute)
+                 and isinstance(child.value, ast.Name) and child.value.id == "C"]
+        assert names, f"subheader on line {call.lineno} does not use viz.copy"
+        headings.append(names[0])
     assert headings == ["MAP_HEADING", "DRILL_HEADING", "GROWTH_HEADING"]
 
 
@@ -209,3 +218,18 @@ def test_refresh_calls_are_not_cached_by_boolean_argument():
     assert set(scan_args) <= {"code_version"}
     source = Path(PROJECT_ROOT / "app.py").read_text()
     assert "_scan.clear()" in source and "_drill.clear()" in source
+
+
+def test_one_sector_control_drives_both_the_map_and_the_table():
+    """Two dropdowns asked the reader to make the same choice twice, and the
+    map's own one had nothing visible to do. There must be exactly one."""
+    source = Path(PROJECT_ROOT / "app.py").read_text()
+    tree = ast.parse(source)
+    selectboxes = [n for n in ast.walk(tree)
+                   if isinstance(n, ast.Call)
+                   and isinstance(n.func, ast.Attribute)
+                   and n.func.attr == "selectbox"
+                   and isinstance(n.func.value, ast.Name)
+                   and n.func.value.id == "st"]
+    assert len(selectboxes) == 1, "the page grew a second sector dropdown"
+    assert "highlight = sector" in source

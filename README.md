@@ -102,7 +102,14 @@ came from is a z-score rescaled around 100 that reads like a price. Tick
   as though they were current.
 - **The trail** is the last six weeks, so you can tell whether a sector is
   arriving in a quadrant or leaving it. All sixteen trails at once are texture,
-  not information — pick a sector in "Highlight a sector" to bring one forward.
+  not information, so the sector in focus gets the bright one.
+
+**Pick a sector** is the only control on the page, and it drives the whole
+section: the chosen sector's dot grows on the map, its trail brightens, and the
+table under the map lists its stocks. There used to be two dropdowns — one over
+the map labelled "Highlight" and one over the table — which asked for the same
+choice twice and gave the first nothing visible to do. Note that focus is
+*additive*: no dot ever dims, because sixteen labelled positions are the map.
 
 At the bottom, **How much each sector beat the market by** shows plain excess
 returns over 1, 3, 6 and 12 months — positive means it beat the Nifty 500 over
