@@ -3,7 +3,19 @@ from __future__ import annotations
 
 import pandas as pd
 
+from config import defaults
 from engine.moneyflow import confirmation_flag
+
+
+def _refused(table: pd.DataFrame, reason: str) -> pd.DataFrame:
+    """An empty result that says why, so a refusal is never silent."""
+    out = table.iloc[0:0].copy()
+    for col in ("rs_rank", "mom_rank", "mf_rank", "composite"):
+        out[col] = pd.Series(dtype=float)
+    for col in ("flag", "score_mode", "rationale"):
+        out[col] = pd.Series(dtype=str)
+    out.attrs["refused"] = reason
+    return out
 
 
 def _rationale(row: pd.Series) -> str:
@@ -17,7 +29,8 @@ def _rationale(row: pd.Series) -> str:
 
 
 def composite_scores(table: pd.DataFrame, weights: dict[str, float],
-                     min_adtv: float, *, require_delivery: bool = True) -> pd.DataFrame:
+                     min_adtv: float, *, require_delivery: bool = True,
+                     min_cohort: int | None = None) -> pd.DataFrame:
     required_weights = {"rs", "momentum", "moneyflow"}
     if set(weights) != required_weights or any(v < 0 for v in weights.values()):
         raise ValueError(f"weights must be non-negative values for {sorted(required_weights)}")
@@ -29,12 +42,14 @@ def composite_scores(table: pd.DataFrame, weights: dict[str, float],
         required.append("deliv_trend")
     out = out.dropna(subset=required)
     if out.empty:
-        for col in ("rs_rank", "mom_rank", "mf_rank", "composite"):
-            out[col] = pd.Series(dtype=float)
-        out["flag"] = pd.Series(dtype=str)
-        out["score_mode"] = pd.Series(dtype=str)
-        out["rationale"] = pd.Series(dtype=str)
-        return out
+        return _refused(table, "no constituent cleared liquidity and completeness")
+    # Percentile ranks need a cohort to be meaningful. Over one name every
+    # rank is 1.0, so the worst stock in a truncated sector scores a perfect
+    # composite. Refuse rather than publish a confident-looking artifact.
+    floor = defaults.MIN_COHORT if min_cohort is None else min_cohort
+    if len(out) < floor:
+        return _refused(
+            table, f"cohort of {len(out)} is below the minimum of {floor}")
     out["rs_rank"] = out["ratio_vs_sector"].rank(pct=True)
     out["mom_rank"] = out["mom_vs_sector"].rank(pct=True)
     cmf_rank = out["cmf"].rank(pct=True)

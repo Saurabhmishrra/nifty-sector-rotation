@@ -86,6 +86,7 @@ def sector_scan(*, refresh: bool = False,
 def sector_drill(sector: str, *, top: int = 10, refresh: bool = False,
                  include_delivery: bool = True,
                  as_of=None, weights: dict[str, float] | None = None,
+                 min_cohort: int | None = None,
                  panel_fn=market.close_panel, ohlc_fn=market.load_ohlc,
                  constituents_fn=nse.sector_constituents,
                  constituents_asof_fn=nse.sector_constituents_asof,
@@ -169,12 +170,30 @@ def sector_drill(sector: str, *, top: int = 10, refresh: bool = False,
     table = pd.DataFrame.from_dict(rows, orient="index")
     if table.empty:
         return table
+    # A truncated bhavcopy can leave a handful of constituents priced. Ranking
+    # the survivors produces a confident-looking cohort drawn from an
+    # arbitrary subset, so require most of the sector to be present first.
+    coverage = len(table) / len(constituents) if constituents else 0.0
+    if coverage < defaults.MIN_PRICED_COVERAGE:
+        print(f"warning: {sector} priced coverage {coverage:.0%} below "
+              f"{defaults.MIN_PRICED_COVERAGE:.0%}, refusing to rank")
+        refused = table.iloc[0:0].copy()
+        refused.attrs.update({
+            "as_of": as_of, "constituents": len(constituents),
+            "priced": len(table), "eligible": 0, "coverage": coverage,
+            "refused": (f"priced coverage {coverage:.0%} below the "
+                        f"{defaults.MIN_PRICED_COVERAGE:.0%} minimum")})
+        return refused
     scored = scorer.composite_scores(table, weights or defaults.WEIGHTS,
                                      defaults.LIQUIDITY_MIN_ADTV_INR,
-                                     require_delivery=include_delivery)
+                                     require_delivery=include_delivery,
+                                     min_cohort=min_cohort)
     result = scored.head(top)
     result.attrs.update({"as_of": as_of, "constituents": len(constituents),
-                         "priced": len(table), "eligible": len(scored)})
+                         "priced": len(table), "eligible": len(scored),
+                         "coverage": coverage})
+    if scored.empty and scored.attrs.get("refused"):
+        result.attrs["refused"] = scored.attrs["refused"]
     return result
 
 

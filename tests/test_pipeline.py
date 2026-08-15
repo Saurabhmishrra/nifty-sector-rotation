@@ -4,6 +4,7 @@ import pytest
 
 import pipeline
 from config import defaults
+from data_layer import yahoo
 
 
 def _dates(n):
@@ -118,7 +119,7 @@ def test_sector_drill_orders_and_filters():
         return deliv
 
     out = pipeline.sector_drill(
-        "IT", top=10, as_of=_dates(n)[-1],
+        "IT", top=10, as_of=_dates(n)[-1], min_cohort=1,
         panel_fn=fake_panel, ohlc_fn=fake_ohlc,
         constituents_fn=lambda *a, **k: (_ for _ in ()).throw(
             AssertionError("current membership must not be used")),
@@ -144,7 +145,7 @@ def test_sector_drill_without_delivery():
               "BBB": sector * (1 - 0.0001 * t**2)}
 
     out = pipeline.sector_drill(
-        "IT", include_delivery=False,
+        "IT", include_delivery=False, min_cohort=1,
         panel_fn=lambda s, refresh=False: pd.DataFrame(
             {sector_sym: sector, defaults.BENCHMARK_SYMBOL: bench}),
         ohlc_fn=lambda sym, refresh=False: _stock_ohlc(stocks[sym.removesuffix(".NS")]),
@@ -234,3 +235,32 @@ def test_sector_growth_without_benchmark_is_empty_not_a_crash():
 
     excess, bench_ret = pipeline.sector_growth(panel_fn=no_bench)
     assert excess.empty and bench_ret.empty
+
+
+def test_drill_refuses_when_most_constituents_are_unpriced():
+    """review finding 3: a truncated bhavcopy left a handful of names priced,
+    and the survivors were ranked as if they were the sector."""
+    n = 300
+    t = np.arange(n, dtype=float)
+    sector = pd.Series(100.0 * (1.001 ** t), index=_dates(n))
+    bench = pd.Series(100.0 * (1.0008 ** t), index=_dates(n))
+    sector_sym = defaults.SECTORS["IT"][0]
+    priced = {"AAA": sector * 1.01, "BBB": sector * 0.99}
+    roster = list(priced) + [f"MISSING{i}" for i in range(8)]   # 20% priced
+
+    def fake_ohlc(symbol, *, refresh=False):
+        base = symbol.removesuffix(".NS")
+        if base not in priced:
+            raise yahoo.NoData(symbol)
+        return _stock_ohlc(priced[base])
+
+    out = pipeline.sector_drill(
+        "IT", include_delivery=False,
+        panel_fn=lambda s, refresh=False: pd.DataFrame(
+            {sector_sym: sector, defaults.BENCHMARK_SYMBOL: bench}),
+        ohlc_fn=fake_ohlc,
+        constituents_fn=lambda sec, refresh=False: roster,
+        delivery_fn=lambda **k: pd.DataFrame())
+    assert out.empty
+    assert "coverage" in out.attrs["refused"]
+    assert out.attrs["coverage"] < defaults.MIN_PRICED_COVERAGE
