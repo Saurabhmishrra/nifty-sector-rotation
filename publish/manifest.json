@@ -1,5 +1,6 @@
 {
-  "generated_at": "2026-08-15T07:32:17.822727+00:00",
+  "schema": 1,
+  "generated_at": "2026-08-15T08:57:21.190484+00:00",
   "as_of": "2026-08-14 00:00:00",
   "coverage": 16,
   "universe": 16,
@@ -20,5 +21,6 @@
     "PSU_BANK",
     "PVT_BANK",
     "REALTY"
-  ]
+  ],
+  "unavailable": {}
 }
