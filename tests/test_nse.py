@@ -50,6 +50,18 @@ def test_constituents_parse_and_cache():
     assert len(calls) == 1  # cached
 
 
+def test_constituents_reject_blank_invalid_and_duplicate_symbols():
+    blank = b"Company Name,Symbol\nBad,\n"
+    with pytest.raises(ValueError, match="blank"):
+        nse._constituents_from_bytes(blank)
+    invalid = b"Company Name,Symbol\nBad,<script>\n"
+    with pytest.raises(ValueError, match="invalid"):
+        nse._constituents_from_bytes(invalid)
+    duplicate = b"Company Name,Symbol\nOne,INFY\nTwo,INFY\n"
+    with pytest.raises(ValueError, match="duplicate"):
+        nse._constituents_from_bytes(duplicate)
+
+
 def test_constituents_stale_cache_refetches():
     calls = []
 
@@ -161,6 +173,45 @@ def test_official_index_close_panel_restores_missing_yahoo_indices():
     assert panel.iloc[-1]["NIFTY_HEALTHCARE.NS"] == pytest.approx(202.0)
 
 
+def test_invalid_cached_index_file_is_quarantined_and_repaired():
+    target = pd.Timestamp("2026-08-10")
+    name = "ind_close_all_10082026.csv"
+    nse.INDEX_CLOSE_DIR.mkdir(parents=True, exist_ok=True)
+    bad = _index_close_csv(target).replace(b"Nifty 500,10-08-2026,100,102,99,101",
+                                           b"Nifty 500,10-08-2026,x,102,99,101")
+    (nse.INDEX_CLOSE_DIR / name).write_bytes(bad)
+    calls = []
+
+    def getter(url):
+        calls.append(url)
+        return _index_close_csv(target)
+
+    panel = nse.index_close_panel(
+        ["^CRSLDX", "NIFTY_HEALTHCARE.NS"], days=1, getter=getter, today=target)
+    assert calls
+    assert (nse.INDEX_CLOSE_DIR / "quarantine" / name).exists()
+    assert panel.loc[target, "^CRSLDX"] == pytest.approx(101.0)
+
+
+def test_fetched_index_payload_missing_a_requested_index_is_not_cached():
+    target = pd.Timestamp("2026-08-10")
+    truncated = ("Index Name,Index Date,Open Index Value,High Index Value,"
+                 "Low Index Value,Closing Index Value\n"
+                 "Nifty 500,10-08-2026,100,102,99,101\n").encode()
+    panel = nse.index_close_panel(
+        ["^CRSLDX", "NIFTY_HEALTHCARE.NS"], days=1,
+        getter=lambda url: truncated, today=target)
+    assert panel.empty
+    assert not (nse.INDEX_CLOSE_DIR / "ind_close_all_10082026.csv").exists()
+
+
+def test_unrelated_blank_index_rows_do_not_poison_requested_rows():
+    payload = (_index_close_csv("2026-08-10")
+               + b"Unrelated Index,10-08-2026,,,,\n")
+    _, frame = nse._parse_index_close(payload)
+    nse._validate_index_rows(frame, ["^CRSLDX", "NIFTY_HEALTHCARE.NS"])
+
+
 def test_equity_ohlc_reuses_bhavcopy_and_exposes_actual_turnover_price():
     frames = nse.equity_ohlc_panel(
         ["RELIANCE"], days=3, getter=lambda url: BHAV_CSV,
@@ -203,6 +254,12 @@ def test_missing_required_column_is_rejected():
     bad = b"SYMBOL, SERIES, DATE1\nX, EQ, 10-Aug-2026\n"
     with pytest.raises(ValueError, match="column"):
         nse._parse_bhav_frame(bad)
+
+
+def test_non_numeric_ohlcv_is_rejected_instead_of_becoming_nan():
+    payload = _bhav([_eq("AAA").replace(", 100, 110,", ", x, 110,")])
+    with pytest.raises(ValueError, match="numeric"):
+        nse._parse_bhav_frame(payload)
 
 
 def test_more_than_one_session_in_one_file_is_rejected():

@@ -59,6 +59,23 @@ def page_css(degraded: bool = False) -> str:
         font-family: {MONO}; font-size: 0.72rem; letter-spacing: 0.18em;
         text-transform: uppercase; color: {PALETTE['text_dim']};
     }}
+    /* Centred masthead. The subtitle was set in letterspaced mono uppercase,
+       which looked deliberate and read badly; sentence case is the job. */
+    .cockpit-header {{ text-align: center; margin-bottom: 1.6rem; }}
+    .cockpit-header h1 {{
+        font-size: clamp(1.8rem, 4vw, 3rem); margin: 0 0 0.35rem;
+        color: {PALETTE['text']};
+    }}
+    .cockpit-header .cockpit-sub {{
+        color: {PALETTE['text_dim']}; font-size: 1rem; margin: 0 0 0.5rem;
+    }}
+    .cockpit-header .cockpit-freshness {{
+        font-family: {MONO}; font-size: 0.78rem; color: {PALETTE['text_dim']};
+        margin: 0;
+    }}
+    .cockpit-header .cockpit-freshness.stale {{
+        color: {PALETTE['lagging']}; font-weight: 600;
+    }}
     /* the freshness line sits directly under the eyebrow — give it room */
     .cockpit-eyebrow + div {{ margin-top: 0.4rem; }}
     /* One grid, so every card is as tall as the tallest. Per-column cards

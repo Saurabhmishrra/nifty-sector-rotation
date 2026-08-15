@@ -6,5 +6,9 @@ cd "$(dirname "$0")/.."
 venv/bin/python cli.py scan --refresh
 venv/bin/python scripts/publish.py
 git add publish
-git commit -m "data: EOD $(date +%F)" || echo "publish bundle unchanged"
+if git diff --cached --quiet -- publish; then
+    echo "publish bundle unchanged"
+else
+    git commit -m "data: EOD $(date +%F)"
+fi
 git push

@@ -43,11 +43,16 @@ def write_frame(path: Path, frame, **to_csv_kwargs) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.",
                                suffix=".tmp")
-    os.close(fd)
     try:
-        frame.to_csv(tmp, **to_csv_kwargs)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            frame.to_csv(handle, **to_csv_kwargs)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp, path)
     except BaseException:
+        # If fdopen itself failed, the raw descriptor may still be ours.
+        with contextlib.suppress(OSError):
+            os.close(fd)
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise

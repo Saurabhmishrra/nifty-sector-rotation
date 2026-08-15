@@ -171,6 +171,20 @@ def test_sector_scan_rejects_stale_series():
     assert snap.attrs["as_of"] == panel.index[-1]
 
 
+def test_sector_scan_rejects_a_recent_internal_gap():
+    panel = _sector_panel()
+    metal = defaults.SECTORS["METAL"][0]
+    panel.loc[panel.index[-20], metal] = np.nan
+
+    def fake_panel(symbols, *, refresh=False):
+        return panel[[s for s in symbols if s in panel.columns]]
+
+    snap = pipeline.sector_scan(panel_fn=fake_panel, strict_coverage=False,
+                                expected_session=panel.index[-1])
+    assert "METAL" not in snap.index
+    assert "METAL" in snap.attrs["missing"]
+
+
 def test_membership_snapshot_failure_is_reported_without_losing_price_scan():
     panel = _sector_panel()
 
@@ -264,6 +278,28 @@ def test_drill_refuses_when_most_constituents_are_unpriced():
     assert out.empty
     assert "coverage" in out.attrs["refused"]
     assert out.attrs["coverage"] < defaults.MIN_PRICED_COVERAGE
+
+
+def test_drill_excludes_stock_with_a_gap_inside_the_rrg_window():
+    n = 300
+    t = np.arange(n, dtype=float)
+    sector = pd.Series(100.0 * (1.001 ** t), index=_dates(n))
+    bench = pd.Series(100.0 * (1.0008 ** t), index=_dates(n))
+    sector_sym = defaults.SECTORS["IT"][0]
+    names = ["A", "B", "C", "GAP"]
+    frames = {name: _stock_ohlc(sector * (1 + 0.00001 * (i + 1) * t**2))
+              for i, name in enumerate(names)}
+    frames["GAP"].loc[frames["GAP"].index[-20], "close"] = np.nan
+
+    out = pipeline.sector_drill(
+        "IT", include_delivery=False, min_cohort=1,
+        panel_fn=lambda s, refresh=False: pd.DataFrame(
+            {sector_sym: sector, defaults.BENCHMARK_SYMBOL: bench}),
+        ohlc_fn=lambda sym, refresh=False: frames[sym.removesuffix(".NS")],
+        constituents_fn=lambda sec, refresh=False: names,
+        delivery_fn=lambda **k: pd.DataFrame())
+    assert "GAP" not in out.index
+    assert set(out.index) == {"A", "B", "C"}
 
 
 def test_scan_flags_a_uniformly_stale_market():

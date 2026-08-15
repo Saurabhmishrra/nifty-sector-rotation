@@ -95,7 +95,8 @@ def rrg_figure(snap: pd.DataFrame, window: str,
                     else (fill(color, 0.35) if dim else color))
 
     fig.add_trace(go.Scatter(
-        x=x, y=y, mode="markers+text", text=list(snap.index),
+        x=x, y=y, mode="markers+text",
+        text=[C.sector_name(k) for k in snap.index],
         textposition="top center", name="sectors", showlegend=False,
         textfont=dict(family=MONO, size=11, color=PALETTE["text"]),
         marker=dict(size=13, color=face, line=dict(color=edge, width=2)),

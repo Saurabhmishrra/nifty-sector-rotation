@@ -39,10 +39,29 @@ def benchmark_returns(benchmark: pd.Series,
 
 def excess_returns(closes: pd.DataFrame, benchmark: pd.Series,
                    horizons: dict[str, int] | None = None) -> pd.DataFrame:
+    """Sector minus benchmark return over identical benchmark-session dates.
+
+    The horizon is defined by the benchmark calendar.  Computing each series
+    after ``dropna`` can move a sector's start date backwards when it has one
+    missing observation, while leaving the benchmark's start date unchanged.
+    That subtracts returns from different intervals and can manufacture excess
+    return.  Only the two exact endpoint prices are required for a simple
+    holding-period return; missing intermediate observations do not change it.
+    """
     horizons = horizons or HORIZONS
-    aligned = closes.join(benchmark.rename("__bench__"), how="inner")
-    bench = aligned["__bench__"]
-    assets = aligned.drop(columns="__bench__")
-    total = total_returns(assets, horizons)
-    bench_ret = benchmark_returns(bench, horizons)
-    return total.sub(bench_ret, axis=1)
+    bench = benchmark.dropna().sort_index()
+    out = pd.DataFrame(index=closes.columns, columns=list(horizons), dtype=float)
+    for label, bars in horizons.items():
+        if len(bench) < bars + 1:
+            continue
+        start, end = bench.index[-(bars + 1)], bench.index[-1]
+        bench_ret = float(bench.loc[end] / bench.loc[start] - 1.0)
+        for name in closes.columns:
+            series = closes[name]
+            if start not in series.index or end not in series.index:
+                continue
+            first, last = series.loc[start], series.loc[end]
+            if pd.isna(first) or pd.isna(last):
+                continue
+            out.loc[name, label] = float(last / first - 1.0) - bench_ret
+    return out

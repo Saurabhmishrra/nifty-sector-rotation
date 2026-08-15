@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -8,8 +10,12 @@ import publish_store as ps
 def _scan():
     snap = pd.DataFrame(
         {"ratio_short": [101.0, 99.0], "ratio_medium": [102.0, 98.0],
-         "ratio_long": [103.0, 97.0], "mom_medium": [101.5, 98.5],
+         "ratio_long": [103.0, 97.0],
+         "mom_short": [101.0, 99.0], "mom_medium": [101.5, 98.5],
+         "mom_long": [101.0, 99.0],
+         "quadrant_short": ["Leading", "Lagging"],
          "quadrant_medium": ["Leading", "Lagging"],
+         "quadrant_long": ["Leading", "Lagging"],
          "mixed": [False, True], "direction": ["accelerating", "decelerating"]},
         index=["IT", "METAL"])
     snap.attrs.update({"as_of": pd.Timestamp("2026-08-14"),
@@ -26,6 +32,8 @@ def _drill():
     d = pd.DataFrame(
         {"composite": [0.9], "ratio_vs_sector": [102.0], "mom_vs_sector": [101.0],
          "ratio_vs_market": [103.0], "cmf": [0.2], "deliv_trend": [1.0],
+         "adtv": [1e9], "rs_rank": [1.0], "mom_rank": [1.0],
+         "mf_rank": [1.0],
          "flag": ["CONFIRMED"], "score_mode": ["cmf+delivery"],
          "as_of": [pd.Timestamp("2026-08-14")],
          "delivery_as_of": [pd.Timestamp("2026-08-14")],
@@ -108,7 +116,9 @@ def test_rebuild_removes_artifacts_absent_from_the_new_bundle(tmp_path):
 
     day2 = _scan()
     day2.attrs["as_of"] = pd.Timestamp("2026-08-15")
-    ps.write_bundle(tmp_path, day2, {"medium": {}}, {"IT": _drill()},
+    day2_drill = _drill()
+    day2_drill[["as_of", "delivery_as_of"]] = pd.Timestamp("2026-08-15")
+    ps.write_bundle(tmp_path, day2, {"medium": {}}, {"IT": day2_drill},
                     unavailable={"MEDIA": "drill failed"})
     assert ps.read_drill(tmp_path, "MEDIA").empty, "stale drill survived the rebuild"
     assert not (tmp_path / "drill_MEDIA.csv").exists()
@@ -199,3 +209,72 @@ def test_a_valid_bundle_still_reads(tmp_path):
     _write(tmp_path)
     assert not ps.read_scan(tmp_path).empty
     assert ps.read_manifest(tmp_path)["schema"] == 1
+
+
+def test_manifest_metadata_cannot_inject_markup_into_freshness(tmp_path):
+    _write(tmp_path)
+    import json
+    manifest_path = tmp_path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["coverage"] = "<img src=x onerror=alert(1)>"
+    manifest_path.write_text(json.dumps(manifest))
+    with pytest.raises(ps.BundleInvalid, match="integers"):
+        ps.read_manifest(tmp_path)
+
+
+def test_scan_rejects_string_booleans(tmp_path):
+    _write(tmp_path)
+    scan = pd.read_csv(tmp_path / "scan.csv", index_col=0)
+    scan["mixed"] = ["not-a-bool", "also-not-a-bool"]
+    scan.to_csv(tmp_path / "scan.csv")
+    with pytest.raises(ps.BundleInvalid, match="boolean"):
+        ps.read_scan(tmp_path)
+
+
+def test_complete_validation_rejects_a_malformed_drill(tmp_path):
+    _write(tmp_path)
+    drill = pd.read_csv(tmp_path / "drill_IT.csv", index_col=0)
+    drill.drop(columns=["rs_rank"]).to_csv(tmp_path / "drill_IT.csv")
+    with pytest.raises(ps.BundleInvalid, match="rs_rank"):
+        ps.validate_bundle(tmp_path)
+
+
+def test_complete_validation_rejects_a_malformed_trail(tmp_path):
+    _write(tmp_path)
+    trail = pd.read_csv(tmp_path / "trails_medium.csv", index_col=[0, 1])
+    trail.iloc[0, trail.columns.get_loc("ratio")] = float("inf")
+    trail.to_csv(tmp_path / "trails_medium.csv")
+    with pytest.raises(ps.BundleInvalid, match="finite"):
+        ps.validate_bundle(tmp_path)
+
+
+def test_growth_and_benchmark_must_describe_the_same_horizons(tmp_path):
+    excess = pd.DataFrame({"1M": [0.02], "3M": [0.05]}, index=["IT"])
+    bench = pd.Series({"1M": 0.01, "3M": 0.03})
+    ps.write_bundle(tmp_path, _scan(), {"medium": {}}, {},
+                    growth=(excess, bench))
+    benchmark = pd.read_csv(tmp_path / "growth_benchmark.csv", index_col=0)
+    benchmark = benchmark.drop(index="3M")
+    benchmark.to_csv(tmp_path / "growth_benchmark.csv")
+    with pytest.raises(ps.BundleInvalid, match="horizons"):
+        ps.validate_bundle(tmp_path)
+
+
+def test_failed_directory_swap_restores_previous_generation(tmp_path,
+                                                            monkeypatch):
+    root = tmp_path / "bundle"
+    ps.write_bundle(root, _scan(), {"medium": {}}, {"IT": _drill()})
+    real_replace = ps.os.replace
+
+    def fail_new_generation(src, dst):
+        source = Path(src)
+        if Path(dst) == root and source.name.startswith(".bundle.staging-"):
+            raise OSError("rename failed")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(ps.os, "replace", fail_new_generation)
+    with pytest.raises(OSError, match="rename failed"):
+        ps.write_bundle(root, _scan(), {"medium": {}}, {"IT": _drill()})
+
+    assert ps.read_manifest(root)["sectors"] == ["IT"]
+    assert ps.read_drill(root, "IT").loc["INFY", "composite"] == 0.9

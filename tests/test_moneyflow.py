@@ -75,3 +75,20 @@ def test_delivery_trend_unchanged_on_a_contiguous_window():
     s = pd.Series([30.0] * 20 + [40.0] * 5, index=idx)
     assert moneyflow.delivery_trend(s, short=5, long=20,
                                     max_gap_bdays=0) == pytest.approx(7.5)
+
+
+def test_delivery_trend_uses_the_real_trading_calendar_when_supplied():
+    expected = pd.bdate_range("2026-06-01", periods=25)
+    actual = expected.delete(18)
+    s = pd.Series([30.0] * len(actual), index=actual)
+    # The heuristic budget deliberately tolerates holidays, but a known NSE
+    # session calendar makes this particular missing trading day unambiguous.
+    assert np.isnan(moneyflow.delivery_trend(
+        s, short=5, long=20, max_gap_bdays=3, expected_sessions=expected))
+
+
+def test_delivery_trend_accepts_exchange_holidays_absent_from_both_series():
+    expected = pd.bdate_range("2026-06-01", periods=25).delete(18)
+    s = pd.Series([30.0] * 20 + [40.0] * 4, index=expected)
+    assert not np.isnan(moneyflow.delivery_trend(
+        s, short=5, long=20, expected_sessions=expected))

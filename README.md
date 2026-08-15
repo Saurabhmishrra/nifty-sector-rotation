@@ -81,9 +81,14 @@ which belongs only on your own machine.
 
     ./scripts/dashboard.sh
 
-The four cards at the top answer the question in plain English — what is
-fastest, what is rotating in, what is losing steam, and what to ignore. The map
-below them shows the detail.
+The page is ordered the way the question is actually asked: four cards answer
+it in one line, then **Which stocks are leading** (opening on the strongest
+sector), then the map, then longer-run growth.
+
+The stock table shows plain words, not the engine's internals. "Strongest in
+sector" is the percentile rank the scorer already computes; the RRG value it
+came from is a z-score rescaled around 100 that reads like a price. Tick
+**Show raw numbers** in the sidebar to get those back.
 
 - **Position is everything.** 100 on either axis means "same as the market".
   Right of centre is ahead of the market; above centre is strength building.

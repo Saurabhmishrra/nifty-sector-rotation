@@ -41,8 +41,8 @@ def test_mixed_rows_render_hollow_and_confirmed_rows_filled():
     fig = rrg_chart.rrg_figure(_snap(), "medium")
     trace = _marker_trace(fig)
     face = dict(zip(trace.text, trace.marker.color))
-    assert face["METAL"] == "rgba(0,0,0,0)"           # hollow: mixed flag set
-    assert face["IT"] == QUADRANT_COLOR["Leading"]     # filled: agrees
+    assert face["Metals"] == "rgba(0,0,0,0)"          # hollow: mixed flag set
+    assert face["IT"] == QUADRANT_COLOR["Leading"]    # filled: agrees
 
 
 def test_neutral_row_uses_the_neutral_colour():

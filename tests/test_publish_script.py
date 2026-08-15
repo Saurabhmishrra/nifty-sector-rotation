@@ -12,8 +12,11 @@ from config import defaults               # noqa: E402
 
 def _scan(**kwargs):
     snap = pd.DataFrame(
-        {"ratio_medium": [102.0], "mom_medium": [101.0],
-         "quadrant_medium": ["Leading"], "mixed": [False]}, index=["IT"])
+        {"ratio_short": [101.0], "ratio_medium": [102.0], "ratio_long": [103.0],
+         "mom_short": [101.0], "mom_medium": [101.0], "mom_long": [101.0],
+         "quadrant_short": ["Leading"], "quadrant_medium": ["Leading"],
+         "quadrant_long": ["Leading"], "mixed": [False],
+         "direction": ["accelerating"]}, index=["IT"])
     snap.attrs.update({"as_of": pd.Timestamp("2026-08-14"),
                        "coverage": 16, "universe": 16})
     return snap
@@ -25,7 +28,16 @@ def _trails(*, window=None, **kwargs):
 
 
 def _drill(sector, **kwargs):
-    return pd.DataFrame({"composite": [0.9]}, index=["INFY"])
+    return pd.DataFrame(
+        {"composite": [0.9], "ratio_vs_sector": [102.0],
+         "mom_vs_sector": [101.0], "ratio_vs_market": [103.0],
+         "cmf": [0.25], "deliv_trend": [1.5], "flag": ["CONFIRMED"],
+         "adtv": [1e9], "score_mode": ["cmf+delivery"],
+         "rs_rank": [1.0], "mom_rank": [1.0], "mf_rank": [1.0],
+         "as_of": [pd.Timestamp("2026-08-14")],
+         "delivery_as_of": [pd.Timestamp("2026-08-14")],
+         "rationale": ["RS 100%"]},
+        index=["INFY"])
 
 
 def _growth(**kwargs):

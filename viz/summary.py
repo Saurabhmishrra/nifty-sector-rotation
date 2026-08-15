@@ -18,7 +18,9 @@ class Card(NamedTuple):
 
 
 def _names(frame: pd.DataFrame, limit: int = 3) -> str:
-    return ", ".join(frame.index[:limit]) if len(frame) else C.NOTHING
+    if not len(frame):
+        return C.NOTHING
+    return ", ".join(C.sector_name(k) for k in frame.index[:limit])
 
 
 def cards_html(cards: list[Card]) -> str:
@@ -59,7 +61,7 @@ def headline_cards(snap: pd.DataFrame, rank_window: str = "medium") -> list[Card
     mixed = snap[snap["mixed"].fillna(False).astype(bool)]
 
     return [
-        Card(C.HEADLINE_FASTEST, by_ratio.index[0], top_copy.blurb,
+        Card(C.HEADLINE_FASTEST, C.sector_name(by_ratio.index[0]), top_copy.blurb,
              QUADRANT_COLOR.get(top[quadrant], PALETTE["structure"])),
         Card(C.HEADLINE_ROTATING_IN, _names(improving),
              C.quadrant_copy("Improving").blurb, QUADRANT_COLOR["Improving"]),

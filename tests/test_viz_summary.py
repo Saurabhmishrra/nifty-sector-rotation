@@ -25,7 +25,7 @@ def test_four_cards_in_a_fixed_order():
 def test_fastest_is_the_highest_ratio():
     snap = _snap([_row("IT", 102.0, 101.0, "Leading"),
                   _row("AUTO", 104.0, 101.0, "Leading")])
-    assert "AUTO" in summary.headline_cards(snap)[0].value
+    assert "Auto" in summary.headline_cards(snap)[0].value
 
 
 def test_rotating_in_lists_improving_by_momentum():

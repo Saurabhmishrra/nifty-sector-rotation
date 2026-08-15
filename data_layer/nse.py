@@ -5,6 +5,7 @@ import io
 import time
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from data_layer import atomic
@@ -99,7 +100,18 @@ def _constituents_from_bytes(content: bytes) -> list[str]:
     df = pd.read_csv(io.BytesIO(content))
     if "Symbol" not in df.columns:
         raise ValueError("constituent CSV has no Symbol column")
-    return df["Symbol"].astype(str).str.strip().drop_duplicates().tolist()
+    raw = df["Symbol"]
+    if raw.isna().any():
+        raise ValueError("constituent CSV has a blank Symbol")
+    symbols = raw.astype(str).str.strip()
+    invalid = ~symbols.str.fullmatch(r"[A-Za-z0-9&_.-]+")
+    if invalid.any() or symbols.empty:
+        bad = symbols[invalid].tolist()[:5]
+        raise ValueError(f"constituent CSV has invalid Symbol value(s): {bad}")
+    if symbols.duplicated().any():
+        dupes = symbols[symbols.duplicated()].tolist()[:5]
+        raise ValueError(f"constituent CSV has duplicate Symbol value(s): {dupes}")
+    return symbols.tolist()
 
 
 def _snapshot_path(slug: str, date: pd.Timestamp) -> Path:
@@ -203,10 +215,17 @@ def _parse_bhav_frame(content: bytes) -> tuple[pd.Timestamp, pd.DataFrame]:
     if ((deliv < 0) | (deliv > 100)).any():
         raise ValueError("bhavcopy DELIV_PER outside [0, 100]")
 
-    prices = df[["OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "CLOSE_PRICE"]].apply(
-        pd.to_numeric, errors="coerce")
-    valid = prices.notna().all(axis=1)
-    bad = valid & ~(
+    numeric_columns = ["PREV_CLOSE", "OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE",
+                       "CLOSE_PRICE", "TTL_TRD_QNTY"]
+    numeric = df[numeric_columns].apply(pd.to_numeric, errors="coerce")
+    if numeric.isna().any().any() or not np.isfinite(numeric.to_numpy()).all():
+        raise ValueError("bhavcopy has missing or non-numeric OHLCV values")
+    prices = numeric[["OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "CLOSE_PRICE"]]
+    if (prices <= 0).any().any() or (numeric["PREV_CLOSE"] <= 0).any():
+        raise ValueError("bhavcopy has non-positive prices")
+    if (numeric["TTL_TRD_QNTY"] < 0).any():
+        raise ValueError("bhavcopy has negative volume")
+    bad = ~(
         (prices["LOW_PRICE"] <= prices["OPEN_PRICE"])
         & (prices["OPEN_PRICE"] <= prices["HIGH_PRICE"])
         & (prices["LOW_PRICE"] <= prices["CLOSE_PRICE"])
@@ -214,12 +233,14 @@ def _parse_bhav_frame(content: bytes) -> tuple[pd.Timestamp, pd.DataFrame]:
     if bad.any():
         raise ValueError(
             f"bhavcopy has impossible OHLC for {sorted(df.index[bad])[:5]}")
-    out = df.rename(columns={
+    out = numeric.rename(columns={
         "PREV_CLOSE": "prev_close", "OPEN_PRICE": "open",
         "HIGH_PRICE": "high", "LOW_PRICE": "low", "CLOSE_PRICE": "close",
-        "TTL_TRD_QNTY": "volume", "DELIV_PER": "delivery_pct",
-    })[["prev_close", "open", "high", "low", "close", "volume", "delivery_pct"]]
-    return date, out.apply(pd.to_numeric, errors="coerce")
+        "TTL_TRD_QNTY": "volume",
+    })
+    out["delivery_pct"] = deliv
+    return date, out[["prev_close", "open", "high", "low", "close", "volume",
+                      "delivery_pct"]]
 
 
 def _parse_bhav(content: bytes) -> tuple[pd.Timestamp, pd.Series]:
@@ -365,8 +386,16 @@ def equity_ohlc_panel(symbols: list[str], *, days: int | None = None,
         path = BHAV_DIR / f"sec_bhavdata_full_{date:%d%m%Y}.csv"
         if not path.exists():
             continue
-        session, frame = _parse_bhav_frame(path.read_bytes())
+        marker = BHAV_DIR / f"{path.name}.missing"
+        try:
+            session, frame = _parse_bhav_frame(path.read_bytes())
+        except ValueError as exc:
+            print(f"warning: quarantining invalid {path.name}: {exc}")
+            _quarantine(path, marker)
+            continue
         if session != date:
+            print(f"warning: quarantining {path.name}: contains {session.date()}")
+            _quarantine(path, marker)
             continue
         for symbol in symbols:
             if symbol in frame.index:
@@ -390,12 +419,45 @@ def _parse_index_close(content: bytes) -> tuple[pd.Timestamp, pd.DataFrame]:
     if sessions.nunique() != 1:
         raise ValueError("index-close CSV contains multiple session dates")
     session = sessions.iloc[0]
-    out = df.set_index(df["Index Name"].astype(str).str.strip())
-    out = out.rename(columns={
+    names = df["Index Name"]
+    if names.isna().any():
+        raise ValueError("index-close CSV has a blank Index Name")
+    names = names.astype(str).str.strip()
+    if (names == "").any() or names.duplicated().any():
+        raise ValueError("index-close CSV has blank or duplicate index names")
+    out = df.set_index(names).rename(columns={
         "Open Index Value": "open", "High Index Value": "high",
         "Low Index Value": "low", "Closing Index Value": "close",
     })[["open", "high", "low", "close"]]
+    # The all-index archive legitimately contains blank values for unrelated
+    # indices.  Numeric validity is therefore enforced on the requested rows in
+    # `_validate_index_rows`, not across the entire archive.
     return session, out.apply(pd.to_numeric, errors="coerce")
+
+
+def _missing_index_names(frame: pd.DataFrame, symbols: list[str]) -> list[str]:
+    return [INDEX_NAMES_BY_SYMBOL[s] for s in symbols
+            if INDEX_NAMES_BY_SYMBOL[s] not in frame.index]
+
+
+def _validate_index_rows(frame: pd.DataFrame, symbols: list[str]) -> None:
+    missing = _missing_index_names(frame, symbols)
+    if missing:
+        raise ValueError(f"index-close CSV missing requested indices: {missing}")
+    names = [INDEX_NAMES_BY_SYMBOL[s] for s in symbols]
+    rows = frame.loc[names]
+    if rows.isna().any().any() or not np.isfinite(rows.to_numpy()).all():
+        raise ValueError("requested index rows have missing or non-numeric OHLC values")
+    if (rows <= 0).any().any():
+        raise ValueError("requested index rows have non-positive OHLC values")
+    bad = ~(
+        (rows["low"] <= rows["open"])
+        & (rows["open"] <= rows["high"])
+        & (rows["low"] <= rows["close"])
+        & (rows["close"] <= rows["high"]))
+    if bad.any():
+        raise ValueError(f"requested index rows have impossible OHLC for "
+                         f"{sorted(rows.index[bad])[:5]}")
 
 
 def index_ohlc_panel(symbols: list[str], *, days: int | None = None,
@@ -432,13 +494,21 @@ def index_ohlc_panel(symbols: list[str], *, days: int | None = None,
             continue
         need_fetch = not path.exists() or (refresh and date == dates[-1])
         if path.exists() and not need_fetch:
-            session, frame = _parse_index_close(path.read_bytes())
-            if session != date:
-                need_fetch = retry_recent or marker_expired
-                if not need_fetch:
-                    continue
-            elif marker.exists():
-                marker.unlink(missing_ok=True)
+            try:
+                session, frame = _parse_index_close(path.read_bytes())
+                _validate_index_rows(frame, symbols)
+            except ValueError as exc:
+                print(f"warning: quarantining invalid {name}: {exc}")
+                _quarantine(path, marker)
+                session, need_fetch = None, True
+            else:
+                if session != date:
+                    print(f"warning: quarantining {name}: contains "
+                          f"{session.date()}")
+                    _quarantine(path, marker)
+                    need_fetch = True
+                elif marker.exists():
+                    marker.unlink(missing_ok=True)
         if need_fetch:
             try:
                 content = getter(NSE_INDEX_CLOSE_URL.format(ddmmyyyy=f"{date:%d%m%Y}"))
@@ -446,13 +516,22 @@ def index_ohlc_panel(symbols: list[str], *, days: int | None = None,
                 if session != date:
                     marker.touch()
                     continue
+                _validate_index_rows(frame, symbols)
                 _atomic_write(path, content)
                 marker.unlink(missing_ok=True)
+            except RateLimited:
+                raise
             except NotFound:
+                marker.touch()
+                continue
+            except ValueError as exc:
+                print(f"warning: rejecting invalid {name}: {exc}")
                 marker.touch()
                 continue
             finally:
                 time.sleep(INDEX_FETCH_SLEEP)
+        if session is None:
+            continue
         for symbol in symbols:
             index_name = INDEX_NAMES_BY_SYMBOL[symbol]
             if index_name in frame.index:

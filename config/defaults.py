@@ -115,3 +115,23 @@ RATE_LIMIT_BASE_SLEEP = 1.5
 RATE_LIMIT_MAX_SLEEP = 30.0
 # Published-bundle contract version.
 BUNDLE_SCHEMA = 1
+
+# Sector keys are storage identifiers, not labels. Nobody reads "CONSUMER_DUR".
+SECTOR_DISPLAY_NAMES = {
+    "AUTO": "Auto",
+    "BANK": "Banks",
+    "FIN_SERVICE": "Financial Services",
+    "FMCG": "FMCG",
+    "IT": "IT",
+    "MEDIA": "Media",
+    "METAL": "Metals",
+    "PHARMA": "Pharma",
+    "HEALTHCARE": "Healthcare",
+    "PSU_BANK": "PSU Banks",
+    "PVT_BANK": "Private Banks",
+    "REALTY": "Realty",
+    "ENERGY": "Energy",
+    "OIL_GAS": "Oil & Gas",
+    "INFRA": "Infrastructure",
+    "CONSUMER_DUR": "Consumer Durables",
+}

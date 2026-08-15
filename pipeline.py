@@ -15,6 +15,27 @@ def _min_history() -> int:
     return 2 * longest + longest // 2
 
 
+def _rrg_history(window: int) -> int:
+    """Conservative number of sessions needed by ratio plus momentum."""
+    return 2 * window + window // 2
+
+
+def _covers_recent_sessions(series: pd.Series, reference: pd.Series,
+                            bars: int) -> bool:
+    """Whether ``series`` has a price on every recent reference session.
+
+    Rolling by observation count silently stretches a 21-session indicator when
+    one source date is absent.  The benchmark is the authoritative NSE session
+    calendar already in the pipeline, so holidays disappear from both sides
+    while genuine source holes remain visible.
+    """
+    expected = reference.dropna().index[-bars:]
+    if len(expected) < bars:
+        return False
+    actual = series.dropna().index
+    return bool(expected.isin(actual).all())
+
+
 def _business_lag(last, target) -> int:
     last_date = pd.Timestamp(last).date()
     target_date = pd.Timestamp(target).date()
@@ -54,6 +75,10 @@ def sector_scan(*, refresh: bool = False,
         series = panel[sym].dropna()
         if len(series) < _min_history():
             print(f"warning: {name} ({sym}) has too little history, dropping")
+            missing.append(name)
+            continue
+        if not _covers_recent_sessions(series, bench, _min_history()):
+            print(f"warning: {name} ({sym}) has gaps in recent history, dropping")
             missing.append(name)
             continue
         lag = _business_lag(series.index[-1], as_of)
@@ -127,6 +152,8 @@ def sector_drill(sector: str, *, top: int = 10, refresh: bool = False,
     if len(sector_close) < _min_history():
         print(f"warning: {sector} ({sector_sym}) has too little history to drill")
         return pd.DataFrame()
+    if not _covers_recent_sessions(sector_close, bench_close, _min_history()):
+        raise RuntimeError(f"{sector} index has gaps in recent history")
     if _business_lag(sector_close.index[-1], as_of) > defaults.MAX_PRICE_LAG_BDAYS:
         raise RuntimeError(f"{sector} index is stale at {as_of.date()}")
 
@@ -162,6 +189,9 @@ def sector_drill(sector: str, *, top: int = 10, refresh: bool = False,
         if close.empty or _business_lag(close.index[-1], as_of) > defaults.MAX_PRICE_LAG_BDAYS:
             print(f"warning: {ysym} is stale at {as_of.date()}, skipping")
             continue
+        if not _covers_recent_sessions(close, bench_close, _rrg_history(w)):
+            print(f"warning: {ysym} has gaps in recent price history, skipping")
+            continue
         ratio_sec = rrg.rs_ratio(rrg.rs_line(close, sector_close), w)
         mom_sec = rrg.rs_momentum(ratio_sec, w)
         ratio_mkt = rrg.rs_ratio(rrg.rs_line(close, bench_close), w)
@@ -178,7 +208,8 @@ def sector_drill(sector: str, *, top: int = 10, refresh: bool = False,
             "ratio_vs_market": ratio_mkt.iloc[-1] if len(ratio_mkt) else np.nan,
             "cmf": moneyflow.chaikin_money_flow(ohlc, defaults.CMF_PERIOD).iloc[-1],
             "deliv_trend": moneyflow.delivery_trend(
-                deliv_series, defaults.DELIVERY_SHORT, defaults.DELIVERY_LONG),
+                deliv_series, defaults.DELIVERY_SHORT, defaults.DELIVERY_LONG,
+                expected_sessions=bench_close.index),
             "adtv": moneyflow.adtv(ohlc, defaults.ADTV_WINDOW),
             "as_of": as_of,
             "delivery_as_of": delivery_as_of,

@@ -29,3 +29,20 @@ def test_page_css_degrades_only_when_asked():
     assert "saturate" not in theme.page_css(degraded=False)
     assert "saturate" in theme.page_css(degraded=True)
     assert theme.page_css(degraded=False).lstrip().startswith("<style>")
+
+
+def test_streamlit_theme_matches_the_palette():
+    """Streamlit renders dataframes to a canvas that follows *its* theme, not
+    page CSS — and with no theme set it follows the viewer's OS preference, so
+    a light-mode phone showed a dark page with white widgets."""
+    import tomllib
+
+    from config.defaults import PROJECT_ROOT
+    config = PROJECT_ROOT / ".streamlit" / "config.toml"
+    assert config.exists(), "no pinned Streamlit theme"
+    parsed = tomllib.loads(config.read_text())["theme"]
+    assert parsed["base"] == "dark"
+    assert parsed["backgroundColor"].lower() == theme.PALETTE["bg"]
+    assert parsed["secondaryBackgroundColor"].lower() == theme.PALETTE["panel"]
+    assert parsed["textColor"].lower() == theme.PALETTE["text"]
+    assert parsed["primaryColor"].lower() == theme.PALETTE["leading"]

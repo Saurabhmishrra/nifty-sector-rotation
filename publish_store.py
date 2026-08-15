@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -16,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 from config import defaults
+from engine import growth as growth_engine
 
 _MANIFEST = "manifest.json"
 
@@ -37,10 +39,9 @@ def write_bundle(root: Path, scan: pd.DataFrame,
     staging directory starts empty, so a stale artifact cannot survive.
     """
     root = Path(root)
-    staging = root.with_name(root.name + f".staging-{os.getpid()}")
-    if staging.exists():
-        shutil.rmtree(staging)
-    staging.mkdir(parents=True)
+    root.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(dir=root.parent,
+                                    prefix=f".{root.name}.staging-"))
     try:
         scan.to_csv(staging / "scan.csv")
         for window, trails in trails_by_window.items():
@@ -63,16 +64,41 @@ def write_bundle(root: Path, scan: pd.DataFrame,
             "unavailable": dict(unavailable or {}),
         }
         (staging / _MANIFEST).write_text(json.dumps(manifest, indent=2))
+        validate_bundle(staging)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    # Swap. The window is sub-millisecond and the previous bundle is in git.
+    # Preserve the previous generation until the new directory is in place.
+    # Removing `root` first made a failed rename destroy the last good bundle.
+    backup = root.with_name(f".{root.name}.previous")
+    if backup.exists():
+        shutil.rmtree(backup)
+    moved_old = False
+    try:
+        if root.exists():
+            os.replace(root, backup)
+            moved_old = True
+        os.replace(staging, root)
+    except BaseException:
+        if moved_old and backup.exists() and not root.exists():
+            os.replace(backup, root)
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    else:
+        shutil.rmtree(backup, ignore_errors=True)
+
+
+_REQUIRED_MANIFEST_KEYS = (
+    "schema", "generated_at", "as_of", "coverage", "universe", "sectors")
+
+
+def _resolved_root(root: Path) -> Path:
+    """Use the previous generation during the tiny directory-swap window."""
+    root = Path(root)
     if root.exists():
-        shutil.rmtree(root)
-    os.replace(staging, root)
-
-
-_REQUIRED_MANIFEST_KEYS = ("schema", "generated_at", "as_of", "sectors")
+        return root
+    backup = root.with_name(f".{root.name}.previous")
+    return backup if backup.exists() else root
 
 
 def read_manifest(root: Path) -> dict:
@@ -82,7 +108,7 @@ def read_manifest(root: Path) -> dict:
     before it is believed: an unreadable or wrong-shaped manifest must produce
     a clear failure, not a Plotly traceback three layers down.
     """
-    path = Path(root) / _MANIFEST
+    path = _resolved_root(root) / _MANIFEST
     if not path.exists():
         raise FileNotFoundError(path)
     try:
@@ -98,9 +124,40 @@ def read_manifest(root: Path) -> dict:
         raise BundleInvalid(
             f"bundle schema {manifest['schema']} is not the expected "
             f"{defaults.BUNDLE_SCHEMA}")
+    if not isinstance(manifest["sectors"], list):
+        raise BundleInvalid("manifest 'sectors' is not a list")
+    if not all(isinstance(sector, str) for sector in manifest["sectors"]):
+        raise BundleInvalid("manifest 'sectors' must contain only strings")
+    if len(manifest["sectors"]) != len(set(manifest["sectors"])):
+        raise BundleInvalid("manifest lists duplicate sectors")
     unknown = [s for s in manifest["sectors"] if s not in defaults.SECTORS]
     if unknown:
         raise BundleInvalid(f"manifest lists unknown sector(s): {unknown}")
+    try:
+        generated_at = pd.Timestamp(manifest["generated_at"])
+        as_of = pd.Timestamp(manifest["as_of"])
+    except (TypeError, ValueError) as exc:
+        raise BundleInvalid(f"manifest has an invalid timestamp: {exc}") from exc
+    if pd.isna(generated_at) or pd.isna(as_of):
+        raise BundleInvalid("manifest timestamps cannot be NaT")
+    coverage, universe = manifest["coverage"], manifest["universe"]
+    if type(coverage) is not int or type(universe) is not int:
+        raise BundleInvalid("manifest coverage and universe must be integers")
+    if universe != len(defaults.SECTORS) or not 0 <= coverage <= universe:
+        raise BundleInvalid("manifest has impossible coverage/universe values")
+    unavailable = manifest.get("unavailable", {})
+    if not isinstance(unavailable, dict):
+        raise BundleInvalid("manifest 'unavailable' is not an object")
+    if not all(isinstance(reason, str) for reason in unavailable.values()):
+        raise BundleInvalid("manifest unavailable reasons must be strings")
+    bad_unavailable = [s for s in unavailable if s not in defaults.SECTORS]
+    if bad_unavailable:
+        raise BundleInvalid(f"manifest has unknown unavailable sector(s): "
+                            f"{bad_unavailable}")
+    overlap = set(unavailable) & set(manifest["sectors"])
+    if overlap:
+        raise BundleInvalid(f"sector(s) both available and unavailable: "
+                            f"{sorted(overlap)}")
     return manifest
 
 
@@ -108,14 +165,24 @@ _REQUIRED_SCAN_COLUMNS = ("mixed",)
 
 
 def _validate_frame(frame: pd.DataFrame, required: tuple[str, ...],
-                    what: str) -> pd.DataFrame:
+                    what: str, *, allow_nan: bool = False) -> pd.DataFrame:
     missing = [c for c in required if c not in frame.columns]
     if missing:
         raise BundleInvalid(f"{what} is missing column(s): {missing}")
     numeric = frame.select_dtypes(include="number")
-    if len(numeric.columns) and not np.isfinite(numeric.to_numpy()).all():
-        raise BundleInvalid(f"{what} contains non-finite values")
+    if len(numeric.columns):
+        values = numeric.to_numpy()
+        if np.isinf(values).any() or (not allow_nan and np.isnan(values).any()):
+            raise BundleInvalid(f"{what} contains non-finite values")
+    if frame.index.has_duplicates:
+        raise BundleInvalid(f"{what} has duplicate row labels")
     return frame
+
+
+def _validate_sector_index(frame: pd.DataFrame, what: str) -> None:
+    unknown = [str(s) for s in frame.index if str(s) not in defaults.SECTORS]
+    if unknown:
+        raise BundleInvalid(f"{what} has unknown sector row(s): {unknown[:5]}")
 
 
 def _attach_attrs(frame: pd.DataFrame, manifest: dict) -> pd.DataFrame:
@@ -129,41 +196,88 @@ def _attach_attrs(frame: pd.DataFrame, manifest: dict) -> pd.DataFrame:
 
 
 def read_scan(root: Path) -> pd.DataFrame:
-    manifest = read_manifest(root)
-    path = Path(root) / "scan.csv"
+    base = _resolved_root(root)
+    manifest = read_manifest(base)
+    path = base / "scan.csv"
     if not path.exists():
         raise BundleInvalid("bundle has no scan.csv")
     try:
         frame = pd.read_csv(path, index_col=0)
     except Exception as exc:                       # noqa: BLE001
         raise BundleInvalid(f"scan.csv is unreadable: {exc}") from exc
-    rank = defaults.RANK_WINDOW
-    required = (f"ratio_{rank}", f"mom_{rank}", f"quadrant_{rank}") + _REQUIRED_SCAN_COLUMNS
+    required = tuple(
+        column for window in defaults.RRG_WINDOWS
+        for column in (f"ratio_{window}", f"mom_{window}", f"quadrant_{window}"))
+    required += _REQUIRED_SCAN_COLUMNS + ("direction",)
     _validate_frame(frame, required, "scan.csv")
+    _validate_sector_index(frame, "scan.csv")
+    allowed_quadrants = {"Leading", "Weakening", "Improving", "Lagging",
+                         "Neutral", "N/A"}
+    for window in defaults.RRG_WINDOWS:
+        values = set(frame[f"quadrant_{window}"].astype(str))
+        if not values <= allowed_quadrants:
+            raise BundleInvalid(f"scan.csv has invalid {window} quadrant value(s)")
+    if not pd.api.types.is_bool_dtype(frame["mixed"]):
+        raise BundleInvalid("scan.csv mixed column is not boolean")
+    allowed_directions = {"accelerating", "decelerating", "neutral"}
+    if not set(frame["direction"].astype(str)) <= allowed_directions:
+        raise BundleInvalid("scan.csv has an invalid direction value")
     return _attach_attrs(frame, manifest)
 
 
 def read_trails(root: Path, window: str) -> dict[str, pd.DataFrame]:
-    path = Path(root) / f"trails_{window}.csv"
+    if window not in defaults.RRG_WINDOWS:
+        raise BundleInvalid(f"unknown trail window: {window}")
+    base = _resolved_root(root)
+    read_manifest(base)
+    path = base / f"trails_{window}.csv"
     if not path.exists():
         return {}
-    stacked = pd.read_csv(path, index_col=[0, 1], parse_dates=[1])
+    try:
+        stacked = pd.read_csv(path, index_col=[0, 1], parse_dates=[1])
+    except Exception as exc:                       # noqa: BLE001
+        raise BundleInvalid(f"{path.name} is unreadable: {exc}") from exc
     if stacked.empty:
         return {}
-    return {sector: frame.droplevel("sector")
-            for sector, frame in stacked.groupby(level="sector")}
+    _validate_frame(stacked, ("ratio", "mom"), path.name)
+    sectors = stacked.index.get_level_values(0).astype(str)
+    unknown = sorted(set(sectors) - set(defaults.SECTORS))
+    if unknown:
+        raise BundleInvalid(f"{path.name} has unknown sector(s): {unknown}")
+    dates = stacked.index.get_level_values(1)
+    if not isinstance(dates, pd.DatetimeIndex) or dates.isna().any():
+        raise BundleInvalid(f"{path.name} has invalid dates")
+    return {str(sector): frame.droplevel(0)
+            for sector, frame in stacked.groupby(level=0)}
 
 
 def read_growth(root: Path) -> tuple[pd.DataFrame, pd.Series]:
     """Empty pair when absent, so a bundle published before the growth strip
     existed still renders the rest of the page."""
-    excess_path = Path(root) / "growth.csv"
-    bench_path = Path(root) / "growth_benchmark.csv"
+    base = _resolved_root(root)
+    read_manifest(base)
+    excess_path = base / "growth.csv"
+    bench_path = base / "growth_benchmark.csv"
     if not excess_path.exists():
         return pd.DataFrame(), pd.Series(dtype=float)
-    excess = pd.read_csv(excess_path, index_col=0)
-    bench = (pd.read_csv(bench_path, index_col=0)["value"]
-             if bench_path.exists() else pd.Series(dtype=float))
+    if not bench_path.exists():
+        raise BundleInvalid("bundle has growth.csv but no growth_benchmark.csv")
+    try:
+        excess = pd.read_csv(excess_path, index_col=0)
+        bench_frame = pd.read_csv(bench_path, index_col=0)
+    except Exception as exc:                       # noqa: BLE001
+        raise BundleInvalid(f"growth artifact is unreadable: {exc}") from exc
+    _validate_frame(excess, tuple(), "growth.csv", allow_nan=True)
+    _validate_sector_index(excess, "growth.csv")
+    unknown_horizons = set(excess.columns) - set(growth_engine.HORIZONS)
+    if unknown_horizons:
+        raise BundleInvalid(f"growth.csv has unknown horizon(s): "
+                            f"{sorted(unknown_horizons)}")
+    _validate_frame(bench_frame, ("value",), "growth_benchmark.csv",
+                    allow_nan=True)
+    if set(bench_frame.index) != set(excess.columns):
+        raise BundleInvalid("growth benchmark horizons do not match growth.csv")
+    bench = bench_frame["value"]
     return excess, bench
 
 
@@ -174,11 +288,63 @@ def read_drill(root: Path, sector: str) -> pd.DataFrame:
     is not listed was not produced by this bundle's build and must never be
     handed back carrying this bundle's as_of.
     """
-    manifest = read_manifest(root)
+    base = _resolved_root(root)
+    manifest = read_manifest(base)
     if sector not in manifest.get("sectors", []):
         return pd.DataFrame()
-    path = Path(root) / f"drill_{sector}.csv"
+    path = base / f"drill_{sector}.csv"
     if not path.exists():
-        return pd.DataFrame()
-    frame = pd.read_csv(path, index_col=0)
+        raise BundleInvalid(f"manifest lists {sector} but {path.name} is missing")
+    try:
+        frame = pd.read_csv(path, index_col=0)
+    except Exception as exc:                       # noqa: BLE001
+        raise BundleInvalid(f"{path.name} is unreadable: {exc}") from exc
+    required = ("composite", "ratio_vs_sector", "mom_vs_sector",
+                "ratio_vs_market", "cmf", "deliv_trend", "adtv",
+                "rs_rank", "mom_rank", "mf_rank", "flag", "score_mode",
+                "as_of", "delivery_as_of", "rationale")
+    _validate_frame(frame, required, path.name)
+    if not frame["composite"].between(0.0, 1.0).all():
+        raise BundleInvalid(f"{path.name} has a composite outside [0, 1]")
+    if not frame["cmf"].between(-1.0, 1.0).all():
+        raise BundleInvalid(f"{path.name} has CMF outside [-1, 1]")
+    for column in ("rs_rank", "mom_rank", "mf_rank"):
+        if not frame[column].between(0.0, 1.0).all():
+            raise BundleInvalid(f"{path.name} has {column} outside [0, 1]")
+    allowed_flags = {"CONFIRMED", "PARTIAL", "WEAK", "N/A"}
+    if not set(frame["flag"].astype(str)) <= allowed_flags:
+        raise BundleInvalid(f"{path.name} has an unexpected confirmation flag")
+    if set(frame["score_mode"]) != {"cmf+delivery"}:
+        raise BundleInvalid(f"{path.name} has an unexpected score mode")
+    try:
+        price_dates = pd.to_datetime(frame["as_of"], errors="raise")
+        delivery_dates = pd.to_datetime(frame["delivery_as_of"], errors="raise")
+    except (TypeError, ValueError) as exc:
+        raise BundleInvalid(f"{path.name} has an invalid as-of date: {exc}") from exc
+    manifest_as_of = pd.Timestamp(manifest["as_of"]).tz_localize(None).normalize()
+    price_dates = pd.DatetimeIndex(price_dates).tz_localize(None).normalize()
+    delivery_dates = pd.DatetimeIndex(delivery_dates).tz_localize(None).normalize()
+    if price_dates.isna().any() or delivery_dates.isna().any():
+        raise BundleInvalid(f"{path.name} has a missing as-of date")
+    if not (price_dates == manifest_as_of).all():
+        raise BundleInvalid(f"{path.name} price as-of disagrees with manifest")
+    if (delivery_dates > manifest_as_of).any():
+        raise BundleInvalid(f"{path.name} has delivery data from the future")
     return _attach_attrs(frame, manifest)
+
+
+def validate_bundle(root: Path) -> dict:
+    """Validate every artifact reachable from the manifest."""
+    manifest = read_manifest(root)
+    read_scan(root)
+    base = _resolved_root(root)
+    for path in base.glob("trails_*.csv"):
+        read_trails(root, path.stem.removeprefix("trails_"))
+    growth_path = base / "growth.csv"
+    bench_path = base / "growth_benchmark.csv"
+    if growth_path.exists() or bench_path.exists():
+        read_growth(root)
+    for sector in manifest["sectors"]:
+        if read_drill(root, sector).empty:
+            raise BundleInvalid(f"published drill for {sector} is empty")
+    return manifest

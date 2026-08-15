@@ -110,6 +110,12 @@ def _drill_published(sector: str, generated_at: str) -> pd.DataFrame:
     return publish_store.read_drill(PUBLISH_DIR, sector)
 
 
+@st.cache_data(ttl=600)
+def _validate_published(generated_at: str) -> dict:
+    """Validate the complete generation before any part reaches the UI."""
+    return publish_store.validate_bundle(PUBLISH_DIR)
+
+
 def freshness(snap) -> tuple[str, bool]:
     """Caption text plus whether the cockpit should degrade.
 
@@ -163,6 +169,7 @@ def main():
         st.sidebar.caption("Data updates daily after market close (IST).")
         try:
             generated_at = publish_store.read_manifest(PUBLISH_DIR)["generated_at"]
+            _validate_published(generated_at)
             snap = _scan_published(generated_at)
         except FileNotFoundError:
             st.error("No published data yet — run scripts/publish.py and push.")
@@ -205,10 +212,15 @@ def main():
 
     caption, degraded = freshness(snap)
     st.markdown(theme.page_css(degraded), unsafe_allow_html=True)
-    st.title("Nifty Sector Rotation")
-    st.markdown("<div class='cockpit-eyebrow'>Which part of the market is "
-                "winning, and what is turning</div>", unsafe_allow_html=True)
-    (st.error if degraded else st.caption)(caption)
+    show_raw = st.sidebar.checkbox(C.RAW_TOGGLE_LABEL, value=False,
+                                   help=C.RAW_TOGGLE_HELP)
+
+    st.markdown(
+        f"<div class='cockpit-header'><h1>Nifty Sector Rotation</h1>"
+        f"<p class='cockpit-sub'>Which part of the market is winning, "
+        f"and what is turning</p>"
+        f"<p class='cockpit-freshness{' stale' if degraded else ''}'>"
+        f"{caption}</p></div>", unsafe_allow_html=True)
 
     errors = snap.attrs.get("membership_snapshot_errors", [])
     if errors:
@@ -217,7 +229,56 @@ def main():
     _render_cards(summary.headline_cards(snap, window))
     st.divider()
 
-    highlight = st.selectbox("Highlight a sector", ["All"] + list(snap.index))
+    # Stocks first: the question an investor actually arrives with is "what do
+    # I buy", not "where does the sector sit on a scatter plot".
+    st.subheader(C.DRILL_HEADING)
+    st.caption(C.DRILL_BLURB)
+    keys = list(snap.index)                       # already sorted strongest-first
+    labels = {C.sector_name(k): k for k in keys}
+    picked = (st.selectbox("Sector", list(labels), key="drill",
+                           help="Opens on the strongest sector.")
+              if labels else None)
+    sector = labels.get(picked) if picked else None
+    if sector:
+        if deployed:
+            scored = _drill_published(sector, generated_at)
+        elif refresh:
+            try:
+                scored = pipeline.sector_drill(
+                    sector, refresh=True, include_delivery=include_delivery)
+            except Exception as exc:                 # noqa: BLE001
+                st.error(f"Stock refresh failed ({exc}). Showing the last "
+                         "good ranking instead.")
+                scored = _drill(sector, include_delivery, code_version)
+        else:
+            scored = _drill(sector, include_delivery, code_version)
+        if scored.empty:
+            reason = ""
+            if deployed:
+                try:
+                    reason = publish_store.read_manifest(
+                        PUBLISH_DIR).get("unavailable", {}).get(sector, "")
+                except Exception:                       # noqa: BLE001
+                    reason = ""
+            if reason:
+                st.warning(f"{picked}: not published in today's bundle "
+                           f"({reason}). Showing nothing rather than "
+                           f"yesterday's ranking.")
+            else:
+                st.info(f"{picked}: nothing to rank — no history, or no "
+                        f"constituent cleared the liquidity filter.")
+        else:
+            stock_frame = tables.stock_table(scored, raw=show_raw)
+            st.dataframe(stock_frame,
+                         column_config=tables.stock_column_config(stock_frame),
+                         use_container_width=True)
+
+    st.divider()
+    st.subheader(C.MAP_HEADING)
+    st.caption(C.MAP_BLURB)
+    highlight_labels = {"All sectors": None} | {C.sector_name(k): k for k in keys}
+    highlight = highlight_labels[
+        st.selectbox("Highlight", list(highlight_labels))]
     if not show_trails:
         trails = None
     elif deployed:
@@ -225,16 +286,15 @@ def main():
     else:
         trails = _trails(window, code_version)
     st.plotly_chart(
-        rrg_chart.rrg_figure(snap, window, trails=trails,
-                             highlight=None if highlight == "All" else highlight),
+        rrg_chart.rrg_figure(snap, window, trails=trails, highlight=highlight),
         use_container_width=True)
     _render_legend()
 
-    st.divider()
-    st.subheader("Every sector")
-    frame, config = tables.sector_table(snap, window)
-    st.dataframe(frame, column_config=config, use_container_width=True)
+    with st.expander("Every sector, in a table"):
+        frame, config = tables.sector_table(snap, window)
+        st.dataframe(frame, column_config=config, use_container_width=True)
 
+    st.divider()
     st.subheader(C.GROWTH_HEADING)
     st.caption(C.GROWTH_BLURB)
     excess, bench_ret = (_growth_published(generated_at) if deployed
@@ -247,36 +307,6 @@ def main():
         market_line = growth_view.market_caption(bench_ret)
         if market_line:
             st.caption(market_line)
-
-    st.subheader("Inside a sector")
-    sector = st.selectbox("Sector", list(snap.index), key="drill")
-    if sector:
-        if deployed:
-            scored = _drill_published(sector, generated_at)
-        elif refresh:
-            scored = pipeline.sector_drill(sector, refresh=True,
-                                           include_delivery=include_delivery)
-        else:
-            scored = _drill(sector, include_delivery, code_version)
-        if scored.empty:
-            reason = ""
-            if deployed:
-                try:
-                    reason = publish_store.read_manifest(
-                        PUBLISH_DIR).get("unavailable", {}).get(sector, "")
-                except Exception:                       # noqa: BLE001
-                    reason = ""
-            if reason:
-                st.warning(f"{sector}: not published in today's bundle "
-                           f"({reason}). Showing nothing rather than "
-                           f"yesterday's ranking.")
-            else:
-                st.info(f"{sector}: nothing to rank — no history, or no "
-                        f"constituent cleared the liquidity filter.")
-        else:
-            stock_frame, stock_config = tables.stock_table(scored)
-            st.dataframe(stock_frame, column_config=stock_config,
-                         use_container_width=True)
 
 
 # Streamlit executes this file as __main__, so the guard runs the dashboard

@@ -63,3 +63,21 @@ def test_benchmark_alignment_uses_shared_dates():
     # trimming leading benchmark history must not change the latest reading
     assert excess_full.loc["FAST", "1M"] == pytest.approx(
         excess_trimmed.loc["FAST", "1M"])
+
+
+def test_missing_interior_sector_bar_does_not_shift_the_return_interval():
+    closes, bench = _panel(80)
+    expected = growth.excess_returns(closes, bench, {"1M": 21})
+    # The endpoint prices still exist.  A simple 21-session return must not
+    # reach one day further back merely because an unrelated interior bar is
+    # absent.
+    closes.loc[closes.index[-10], "FAST"] = np.nan
+    got = growth.excess_returns(closes, bench, {"1M": 21})
+    assert got.loc["FAST", "1M"] == pytest.approx(expected.loc["FAST", "1M"])
+
+
+def test_missing_exact_horizon_endpoint_is_refused():
+    closes, bench = _panel(80)
+    closes.loc[closes.index[-22], "FAST"] = np.nan
+    got = growth.excess_returns(closes, bench, {"1M": 21})
+    assert np.isnan(got.loc["FAST", "1M"])

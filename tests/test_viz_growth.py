@@ -18,7 +18,7 @@ def test_columns_are_worded_and_ordered():
 
 def test_sorted_by_the_chosen_horizon_with_missing_last():
     table = vg.growth_table(_excess(), sort_by="3M")
-    assert list(table.index) == ["IT", "METAL", "FMCG"]   # FMCG's 3M is NaN
+    assert list(table.index) == ["IT", "Metals", "FMCG"]   # FMCG's 3M is NaN
 
 
 def test_values_stay_fractions_for_the_formatter():
