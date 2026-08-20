@@ -113,7 +113,8 @@ def test_legacy_deployed_flag_still_forces_read_only(app_module, monkeypatch):
 def test_published_readers_take_generated_at_cache_key(app_module):
     import inspect
     for fn in (app_module._scan_published, app_module._trails_published,
-               app_module._drill_published):
+               app_module._drill_published, app_module._growth_published,
+               app_module._leaders_published, app_module._validate_published):
         wrapped = getattr(fn, "__wrapped__", fn)
         assert "generated_at" in inspect.signature(wrapped).parameters, (
             f"{wrapped.__name__} must key its cache on the manifest timestamp")
@@ -162,7 +163,8 @@ def test_code_version_tracks_the_modules_that_build_cached_frames(app_module, tm
 def test_cached_wrappers_take_the_code_version(app_module):
     """The fingerprint must actually reach the cache key, not just exist."""
     import inspect
-    for fn in (app_module._scan, app_module._drill, app_module._trails):
+    for fn in (app_module._scan, app_module._drill, app_module._trails,
+               app_module._growth, app_module._leaders):
         wrapped = getattr(fn, "__wrapped__", fn)
         assert "code_version" in inspect.signature(wrapped).parameters, (
             f"{wrapped.__name__} must take code_version so edits invalidate the cache")
@@ -217,7 +219,46 @@ def test_refresh_calls_are_not_cached_by_boolean_argument():
     assert drill_args[:2] == ["sector", "include_delivery"]
     assert set(scan_args) <= {"code_version"}
     source = Path(PROJECT_ROOT / "app.py").read_text()
-    assert "_scan.clear()" in source and "_drill.clear()" in source
+    for name in ("_scan", "_drill", "_trails", "_growth", "_leaders"):
+        assert f"{name}.clear()" in source
+
+
+def test_refresh_action_renders_the_fresh_snapshot_and_trails_pair(
+        app_module, monkeypatch):
+    """A stale trail cache must not be consulted on the refresh rerun."""
+    fresh_snap = _snap()
+    fresh_trails = {"IT": pd.DataFrame(
+        {"ratio": [104.0], "mom": [103.0]})}
+    paired_refresh = mock.Mock(return_value=(fresh_snap, fresh_trails))
+    monkeypatch.setattr(app_module.pipeline, "sector_snapshot_and_trails",
+                        paired_refresh)
+
+    stale_trails = mock.Mock(return_value={"IT": pd.DataFrame(
+        {"ratio": [95.0], "mom": [96.0]})})
+    stale_trails.clear = mock.Mock()
+    monkeypatch.setattr(app_module, "_trails", stale_trails)
+    for name in ("_scan", "_drill", "_growth", "_leaders"):
+        monkeypatch.setattr(getattr(app_module, name), "clear", mock.Mock())
+
+    class AcquiredLock:
+        def __enter__(self):
+            return True
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(app_module.atomic, "refresh_lock",
+                        lambda *args, **kwargs: AcquiredLock())
+
+    snap, trails = app_module._local_sector_view(
+        "medium", "code-version", refresh=True, show_trails=True)
+
+    assert snap is fresh_snap
+    assert trails is fresh_trails
+    stale_trails.assert_not_called()
+    stale_trails.clear.assert_called_once_with()
+    paired_refresh.assert_called_once_with(
+        window="medium", refresh=True, capture_membership=True)
 
 
 def test_one_sector_control_drives_both_the_map_and_the_table():

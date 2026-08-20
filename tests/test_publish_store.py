@@ -288,8 +288,11 @@ _LEADERS = {"IT": [("COFORGE", 0.37), ("OFSS", 0.26)],
 
 
 def _write_with_leaders(tmp_path, leaders=None, horizon="3M"):
+    excess = pd.DataFrame({"3M": [0.05, 0.03]}, index=["IT", "METAL"])
+    bench = pd.Series({"3M": 0.02})
     ps.write_bundle(tmp_path, _scan(), {"medium": {"IT": _trail()}},
                     {"IT": _drill()},
+                    growth=(excess, bench),
                     leaders=_LEADERS if leaders is None else leaders,
                     leaders_horizon=horizon)
 
@@ -342,3 +345,20 @@ def test_empty_leaders_writes_no_artifact(tmp_path):
     _write_with_leaders(tmp_path, leaders={})
     assert not (tmp_path / "leaders.csv").exists()
     assert ps.validate_bundle(tmp_path)["leaders_horizon"] is None
+
+
+def test_manifest_cannot_declare_a_missing_leaders_file(tmp_path):
+    _write_with_leaders(tmp_path)
+    (tmp_path / "leaders.csv").unlink()
+    with pytest.raises(ps.BundleInvalid, match="no leaders.csv"):
+        ps.validate_bundle(tmp_path)
+
+
+def test_leaders_must_be_ranked_and_unique(tmp_path):
+    _write_with_leaders(tmp_path)
+    frame = pd.read_csv(tmp_path / "leaders.csv")
+    it = frame[frame["sector"] == "IT"].index
+    frame.loc[it, "excess"] = [0.1, 0.2]
+    frame.to_csv(tmp_path / "leaders.csv", index=False)
+    with pytest.raises(ps.BundleInvalid, match="not ranked"):
+        ps.read_leaders(tmp_path)

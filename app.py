@@ -164,6 +164,43 @@ def _render_legend() -> None:
                 unsafe_allow_html=True)
 
 
+def _local_sector_view(window: str, code_version: str, refresh: bool,
+                       show_trails: bool):
+    """Return the snapshot and its trails as one coherent render pair.
+
+    Normal reruns retain the independent Streamlit caches.  A Refresh data
+    action bypasses them, derives both artifacts from one freshly fetched
+    price panel, and invalidates the old entries only after that pair succeeds.
+    """
+    def cached_view():
+        snap = _scan(code_version)
+        trails = _trails(window, code_version) if show_trails else None
+        return snap, trails
+
+    if not refresh:
+        return cached_view()
+
+    with atomic.refresh_lock(REFRESH_LOCK, blocking=False) as acquired:
+        if not acquired:
+            st.warning("A refresh is already running in another session — "
+                       "showing the current data.")
+            return cached_view()
+        try:
+            snap, trails = pipeline.sector_snapshot_and_trails(
+                window=window, refresh=True, capture_membership=True)
+        except Exception as exc:                    # noqa: BLE001
+            st.error(f"Refresh failed ({exc}). Showing the last good data "
+                     f"instead.")
+            return cached_view()
+
+        _scan.clear()
+        _drill.clear()
+        _trails.clear()
+        _growth.clear()
+        _leaders.clear()
+        return snap, trails if show_trails else None
+
+
 def main():
     st.set_page_config(page_title="Sector Rotation", layout="wide")
 
@@ -191,34 +228,14 @@ def main():
             st.caption("Fix: re-run `scripts/publish.py` on the machine that "
                        "builds the bundle, then commit and push.")
             return
+        trails = (_trails_published(window, generated_at)
+                  if show_trails else None)
     else:
         refresh = st.sidebar.button("Refresh data")
         include_delivery = st.sidebar.checkbox("Include delivery %", value=True)
         code_version = _code_version()
-        if refresh:
-            # Serialise across sessions, and clear the caches only once the
-            # refresh has actually succeeded: clearing first meant a failed
-            # refresh threw away a perfectly good cached scan.
-            with atomic.refresh_lock(REFRESH_LOCK, blocking=False) as acquired:
-                if not acquired:
-                    st.warning("A refresh is already running in another "
-                               "session — showing the current data.")
-                    snap = _scan(code_version)
-                else:
-                    try:
-                        snap = pipeline.sector_scan(refresh=True,
-                                                    capture_membership=True)
-                    except Exception as exc:            # noqa: BLE001
-                        st.error(f"Refresh failed ({exc}). Showing the last "
-                                 f"good data instead.")
-                        snap = _scan(code_version)
-                    else:
-                        _scan.clear()
-                        _drill.clear()
-                        _trails.clear()
-                        _growth.clear()
-        else:
-            snap = _scan(code_version)
+        snap, trails = _local_sector_view(
+            window, code_version, refresh, show_trails)
 
     caption, degraded = freshness(snap)
     st.markdown(theme.page_css(degraded), unsafe_allow_html=True)
@@ -256,12 +273,6 @@ def main():
                            help=C.FOCUS_HELP) if labels else None)
     sector = labels.get(picked) if picked else None
     highlight = sector
-    if not show_trails:
-        trails = None
-    elif deployed:
-        trails = _trails_published(window, generated_at)
-    else:
-        trails = _trails(window, code_version)
     st.plotly_chart(
         rrg_chart.rrg_figure(snap, window, trails=trails, highlight=highlight),
         use_container_width=True)

@@ -39,11 +39,12 @@ def benchmark_returns(benchmark: pd.Series,
 
 def top_movers(excess: pd.DataFrame, members: dict[str, list[str]],
                horizon: str, top: int = 3) -> dict[str, list[tuple[str, float]]]:
-    """Per sector, the constituents with the largest excess return.
+    """Per sector, the current constituents with the largest excess return.
 
     `excess` is stock-level, built by `excess_returns` against the same
-    benchmark the sector rows use, so a sector's number and its named stocks
-    are the same measurement at two levels — not a return next to a ranking.
+    benchmark the sector rows use. These are not contribution figures: without
+    point-in-time index weights they cannot say which stocks "carried" a
+    cap-weighted sector return.
 
     Membership decides the cohort, never the price panel: a symbol priced but
     absent from a sector's list must not be attributed to it, and a sector

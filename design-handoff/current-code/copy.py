@@ -67,9 +67,10 @@ HORIZON_LABELS = {"1M": "1 month", "3M": "3 months",
 LEADERS_COLUMN = "Best vs market ({horizon})"
 LEADERS_HELP = ("The constituents with the biggest excess return over the "
                 "same stretch, measured against the same Nifty 500. Liquid "
-                "names only. A sector can be behind the market and still hold "
-                "stocks well ahead of it. This is what already happened — not "
-                "a pick, and not the stock ranking further up the page.")
+                "current members only; membership changes during the period "
+                "are not reconstructed. A sector can be behind the market and "
+                "still hold stocks well ahead of it. This is what already "
+                "happened — not a pick or the ranking above.")
 
 
 def leaders_phrase(picks) -> str:
@@ -156,5 +157,5 @@ DRILL_HEADING = "Leading stocks in {sector}"
 DRILL_BLURB = ("Ranked inside the sector, so a stock scores well on its own "
                "merit rather than because its whole sector is hot.")
 MAP_HEADING = "Where every sector sits"
-MAP_BLURB = ("Right of centre is ahead of the market; above centre means that "
-             "lead is still building.")
+MAP_BLURB = ("Right of centre means relative strength is above its recent norm; "
+             "above centre means that strength is still building.")

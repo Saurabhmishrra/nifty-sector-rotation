@@ -300,6 +300,9 @@ def read_leaders(root: Path) -> tuple[dict[str, list[tuple[str, float]]], str]:
     manifest = read_manifest(base)
     path = base / "leaders.csv"
     if not path.exists():
+        if manifest.get("leaders_horizon") is not None:
+            raise BundleInvalid(
+                "manifest declares leaders but bundle has no leaders.csv")
         return {}, ""
     horizon = manifest.get("leaders_horizon") or ""
     if horizon not in growth_engine.HORIZONS:
@@ -314,11 +317,23 @@ def read_leaders(root: Path) -> tuple[dict[str, list[tuple[str, float]]], str]:
     unknown = sorted({s for s in frame["sector"] if s not in defaults.SECTORS})
     if unknown:
         raise BundleInvalid(f"leaders.csv has unknown sector(s): {unknown[:5]}")
+    symbols = frame["symbol"].astype(str).str.strip()
+    if not symbols.str.fullmatch(r"[A-Za-z0-9&_.-]+").all():
+        raise BundleInvalid("leaders.csv has an invalid symbol")
+    pairs = pd.MultiIndex.from_arrays([frame["sector"], symbols])
+    if pairs.has_duplicates:
+        raise BundleInvalid("leaders.csv has duplicate sector/symbol rows")
     out: dict[str, list[tuple[str, float]]] = {}
     # Row order is the published ranking; re-sorting here would let a reader
     # and the builder disagree about which name is first.
     for row in frame.itertuples(index=False):
         out.setdefault(row.sector, []).append((str(row.symbol), float(row.excess)))
+    for sector, picks in out.items():
+        if len(picks) > defaults.LEADERS_TOP:
+            raise BundleInvalid(f"leaders.csv has too many rows for {sector}")
+        values = [value for _, value in picks]
+        if values != sorted(values, reverse=True):
+            raise BundleInvalid(f"leaders.csv is not ranked for {sector}")
     return out, horizon
 
 
@@ -385,8 +400,13 @@ def validate_bundle(root: Path) -> dict:
     bench_path = base / "growth_benchmark.csv"
     if growth_path.exists() or bench_path.exists():
         read_growth(root)
-    if (base / "leaders.csv").exists():
-        read_leaders(root)
+    leaders, _ = read_leaders(root)
+    if leaders:
+        excess, _ = read_growth(root)
+        unknown = sorted(set(leaders) - set(excess.index))
+        if unknown:
+            raise BundleInvalid(
+                f"leaders.csv sectors missing from growth.csv: {unknown}")
     for sector in manifest["sectors"]:
         if read_drill(root, sector).empty:
             raise BundleInvalid(f"published drill for {sector} is empty")

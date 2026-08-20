@@ -230,6 +230,31 @@ def test_sector_trails_skip_a_series_with_a_recent_session_gap():
     assert "METAL" not in trails
 
 
+def test_refreshed_snapshot_and_trails_share_one_price_panel():
+    """A Refresh data render cannot mix a fresh dot with a stale trail."""
+    stale = _sector_panel()
+    fresh = stale.copy()
+    it = defaults.SECTORS["IT"][0]
+    fresh.loc[fresh.index[-60]:, it] *= np.linspace(1.0, 1.4, 60)
+    calls = []
+
+    def staged_panel(symbols, *, refresh=False):
+        calls.append(refresh)
+        # Model the old failure exactly: the refresh call sees new prices, but
+        # a second non-refresh read can still return an old cached panel.
+        panel = fresh if len(calls) == 1 else stale
+        return panel[[s for s in symbols if s in panel.columns]]
+
+    snap, trails = pipeline.sector_snapshot_and_trails(
+        window="medium", refresh=True, strict_coverage=False,
+        expected_session=fresh.index[-1], panel_fn=staged_panel)
+
+    assert calls == [True]
+    endpoint = trails["IT"].iloc[-1]
+    assert endpoint["ratio"] == pytest.approx(snap.loc["IT", "ratio_medium"])
+    assert endpoint["mom"] == pytest.approx(snap.loc["IT", "mom_medium"])
+
+
 def _growth_panel(n=300):
     """Multiplicative drift, unlike _sector_panel whose quadratic term turns
     prices negative at large t — fine for RRG z-scores, meaningless for the
@@ -374,7 +399,8 @@ def _leaders(**kwargs):
     return pipeline.sector_leaders(
         panel_fn=lambda symbols, *, refresh=False: panel[
             [s for s in symbols if s in panel.columns]],
-        ohlc_fn=lambda symbols: {s: frames[s] for s in symbols if s in frames},
+        ohlc_fn=lambda symbols, refresh_today=False: {
+            s: frames[s] for s in symbols if s in frames},
         constituents_fn=lambda sector, *, refresh=False: members.get(sector, []),
         **kwargs)
 
@@ -412,3 +438,24 @@ def test_leaders_horizon_default_matches_the_growth_tables_sort():
     """The column is only honest while it measures the stretch the table sorts
     on — otherwise a row's number and its names come from different windows."""
     assert defaults.LEADERS_HORIZON in growth.HORIZONS
+
+
+def test_leaders_refuse_a_sector_with_truncated_price_coverage():
+    panel, frames, members = _leaders_fixture()
+    # Only half of IT's members survive. Ranking that remnant would turn a data
+    # outage into a confident-looking "best" list.
+    frames = {"STAR": frames["STAR"], "SHARED": frames["SHARED"],
+              "DOG": frames["DOG"]}
+    out = pipeline.sector_leaders(
+        panel_fn=lambda symbols, *, refresh=False: panel[
+            [s for s in symbols if s in panel.columns]],
+        ohlc_fn=lambda symbols, refresh_today=False: {
+            s: frames[s] for s in symbols if s in frames},
+        constituents_fn=lambda sector, *, refresh=False: members.get(sector, []))
+    assert "IT" not in out
+    assert "METAL" in out
+
+
+def test_leaders_reject_nonpositive_top():
+    with pytest.raises(ValueError, match="top"):
+        _leaders(top=0)

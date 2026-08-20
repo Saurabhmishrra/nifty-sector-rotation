@@ -47,7 +47,8 @@ def _growth(**kwargs):
 
 def test_build_bundle_writes_all_windows_and_sectors(tmp_path):
     publish_script.build_bundle(tmp_path, scan_fn=_scan, trails_fn=_trails,
-                                drill_fn=_drill, growth_fn=_growth)
+                                drill_fn=_drill, growth_fn=_growth,
+                                leaders_fn=lambda: {})
     manifest = ps.read_manifest(tmp_path)
     assert manifest["coverage"] == 16
     assert set(manifest["sectors"]) == set(defaults.SECTORS)
@@ -66,6 +67,7 @@ def test_build_bundle_survives_one_failing_drill(tmp_path):
         return _drill(sector)
 
     manifest = publish_script.build_bundle(
-        tmp_path, scan_fn=_scan, trails_fn=_trails, drill_fn=flaky_drill, growth_fn=_growth)
+        tmp_path, scan_fn=_scan, trails_fn=_trails, drill_fn=flaky_drill,
+        growth_fn=_growth, leaders_fn=lambda: {})
     assert "MEDIA" not in manifest["sectors"]
     assert len(manifest["sectors"]) == len(defaults.SECTORS) - 1

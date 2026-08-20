@@ -274,6 +274,42 @@ def sector_trails(*, window: str | None = None, points: int = 6,
     return trails
 
 
+def sector_snapshot_and_trails(
+        *, window: str | None = None, points: int = 6,
+        refresh: bool = False, strict_coverage: bool = True,
+        capture_membership: bool = False, expected_session=None,
+        membership_fn=nse.sector_constituents,
+        panel_fn=market.close_panel,
+        ) -> tuple[pd.DataFrame, dict[str, pd.DataFrame]]:
+    """Build the RRG snapshot and trails from one price-panel read.
+
+    This is the refresh boundary used by the interactive cockpit.  A refresh
+    must not fetch the snapshot, clear Streamlit's caches, and then obtain the
+    trails through a second read: that can pair a fresh dot with a stale path
+    during the same render.  The ordinary ``sector_scan`` and
+    ``sector_trails`` entry points remain separate for their existing cached
+    callers; only the explicitly paired operation shares this in-memory panel.
+    """
+    sector_symbols = [ysym for ysym, _ in defaults.SECTORS.values()]
+    symbols = [defaults.BENCHMARK_SYMBOL, *sector_symbols]
+    panel = panel_fn(symbols, refresh=refresh)
+
+    def shared_panel(requested, *, refresh=False):
+        # Keep the same values even if a caller asks for the columns in a
+        # different order.  No data-layer/cache read is allowed past here.
+        present = [symbol for symbol in requested if symbol in panel.columns]
+        return panel.loc[:, present]
+
+    snap = sector_scan(
+        refresh=False, strict_coverage=strict_coverage,
+        capture_membership=capture_membership,
+        expected_session=expected_session, membership_fn=membership_fn,
+        panel_fn=shared_panel)
+    trails = sector_trails(
+        window=window, points=points, refresh=False, panel_fn=shared_panel)
+    return snap, trails
+
+
 def sector_growth(*, refresh: bool = False,
                   panel_fn=market.close_panel) -> tuple[pd.DataFrame, pd.Series]:
     """Plain excess return per sector over 1M/3M/6M/12M.
@@ -298,7 +334,7 @@ def sector_leaders(*, horizon: str | None = None, top: int | None = None,
                    ohlc_fn=nse.equity_ohlc_panel,
                    constituents_fn=nse.sector_constituents
                    ) -> dict[str, list[tuple[str, float]]]:
-    """Which stocks carried each sector's excess return over one horizon.
+    """Best-performing liquid current members over one excess-return horizon.
 
     Display context, exactly like the sector rows it annotates — no ranking,
     no score, no money-flow confirmation. It answers "so which names was that",
@@ -321,6 +357,8 @@ def sector_leaders(*, horizon: str | None = None, top: int | None = None,
     """
     horizon = horizon or defaults.LEADERS_HORIZON
     top = defaults.LEADERS_TOP if top is None else top
+    if top < 1:
+        raise ValueError("top must be positive")
     bars = growth.HORIZONS.get(horizon)
     if bars is None:
         raise ValueError(f"unknown horizon {horizon!r}")
@@ -335,23 +373,41 @@ def sector_leaders(*, horizon: str | None = None, top: int | None = None,
     symbols = sorted({s for names in members.values() for s in names})
     if not symbols:
         return {}
-    frames = ohlc_fn(symbols)
+    frames = ohlc_fn(symbols, refresh_today=refresh)
 
-    closes, illiquid = {}, []
+    all_closes, liquid_closes, illiquid = {}, {}, []
     for symbol, frame in frames.items():
         if frame is None or frame.empty or "close" not in frame:
             continue
+        all_closes[symbol] = frame["close"]
         # Same floor as the drill: a name the stock table would refuse to rank
         # must not appear here as one of the sector's best.
         if moneyflow.adtv(frame, defaults.ADTV_WINDOW) < defaults.LIQUIDITY_MIN_ADTV_INR:
             illiquid.append(symbol)
             continue
-        closes[symbol] = frame["close"]
-    if not closes:
+        liquid_closes[symbol] = frame["close"]
+    if not all_closes or not liquid_closes:
         return {}
     if illiquid:
         print(f"note: {len(illiquid)} constituent(s) below the liquidity floor "
               f"excluded from the leaders column")
 
-    excess = growth.excess_returns(pd.DataFrame(closes), bench, {horizon: bars})
-    return growth.top_movers(excess, members, horizon, top)
+    all_excess = growth.excess_returns(
+        pd.DataFrame(all_closes), bench, {horizon: bars})
+    # Refuse sector-level leader lists built from an arbitrary priced remnant.
+    # Coverage is checked before the liquidity floor: illiquid but correctly
+    # priced members are a legitimate exclusion; absent endpoint prices are a
+    # broken cohort.
+    covered_members = {}
+    for sector, sector_members in members.items():
+        priced = sum(symbol in all_excess.index
+                     and pd.notna(all_excess.at[symbol, horizon])
+                     for symbol in sector_members)
+        coverage = priced / len(sector_members) if sector_members else 0.0
+        if coverage >= defaults.MIN_PRICED_COVERAGE:
+            covered_members[sector] = sector_members
+        elif sector_members:
+            print(f"warning: {sector} leader coverage {coverage:.0%} below "
+                  f"{defaults.MIN_PRICED_COVERAGE:.0%}; omitting its list")
+    excess = all_excess.reindex(index=list(liquid_closes))
+    return growth.top_movers(excess, covered_members, horizon, top)
