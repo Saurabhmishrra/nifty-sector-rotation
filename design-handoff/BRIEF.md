@@ -51,13 +51,24 @@ design for the phone reader first.
 Current section order, which is now settled and should not change:
 
 ```
-masthead
+masthead                centred, everything below it is left-aligned
 four headline cards
-THE MAP        ← the chart. This is the product.
-STOCKS         ← drill-down, directly under the map
-(collapsed) every sector as a table
-GROWTH STRIP   ← context, bottom of page
+─ Where every sector sits ──────────────────────────────
+   [ Pick a sector ▾ ]  ← the page's only control
+   THE MAP              ← the chart. This is the product.
+   STOCKS               ← the same choice, one level down
+   (collapsed) every sector as a table
+─ How much each sector beat the market by ──────────────
+   GROWTH STRIP         ← context, bottom of page
 ```
+
+**One control governs the whole middle of the page.** Picking a sector grows
+its dot on the map, brightens its trail, and fills the stock table below,
+whose heading names it ("Leading stocks in Consumer Durables"). There used to
+be two dropdowns asking for the same choice twice. Don't reintroduce a second
+one — but this control is currently a bare Streamlit `selectbox` and is a good
+candidate for something better: a row of sector chips, a segmented control, or
+clicking a dot on the map directly.
 
 ## 4. Hard constraint: it's a Streamlit app
 
@@ -91,15 +102,16 @@ animation, or a build step.
 
 My own critique, so you don't have to be polite about it:
 
-- **Everything is monospace.** Headings, card values, axis labels, the
-  freshness line. Mono is a texture, and using it everywhere means nothing
-  stands out — there is no typographic hierarchy at all, just one voice at
-  different sizes.
+- **There is no typeface choice at all.** Everything is Streamlit's stock
+  Source Sans, with a monospace stack for figures, dates and tags. Nothing was
+  chosen; it is simply the default. **This is the thing I most want fixed**,
+  and it is the single change that would move the page furthest.
 - **The palette is the default "trading terminal" dark.** Near-black
   (`#0d0f12`) plus a green accent. It's the look you get when nobody chose a
   look.
 - **Four cards of equal visual weight.** Nothing says which to read first,
-  so the eye bounces.
+  so the eye bounces. The first card is the answer to the page's own question
+  and it is styled identically to the caveat card at the far right.
 - **The chart is the entire idea of the product and it's styled like a default
   Plotly scatter.** This is the biggest miss. It should be the thing someone
   screenshots and sends to a friend.
@@ -107,6 +119,18 @@ My own critique, so you don't have to be polite about it:
   of equal blocks rather than a hierarchy.
 - **No sense of place.** This is specifically about the Indian equity market
   and it could be about literally anything.
+
+Recently fixed, so don't spend the redesign re-solving these — but do feel free
+to overrule any of them if your direction wants something else:
+
+- Sector names used to render in monospace regular. Mono is now reserved for
+  what is genuinely read as data: figures, dates, counts, the small uppercase
+  tags. Names and prose are set in the body face.
+- The column was 1500px wide, which put the centred masthead half a screen
+  from a left-aligned heading. It's 1180px now, and section headings carry a
+  3px left accent rule so they read as the start of a block.
+- Card labels reserve two lines, so a label that wraps doesn't push its value
+  below its neighbours'.
 
 ## 6. Rules the design must not break
 

@@ -49,7 +49,8 @@ contradicting themselves". It should not look like an afterthought.
 
 ```
 Where every sector sits
-Right of centre is ahead of the market; above centre means that lead is still building.
+Right of centre means relative strength is above its recent norm;
+above centre means that strength is still building.
 ```
 
 Axis labels:
@@ -100,10 +101,15 @@ labelled points inside a four-unit box, and they collide.**
 | Financial Services | 98.30 | 99.64 | Lagging | |
 
 Each point also has a **trail** — six fortnightly past positions, drawn as a
-line into the current dot. Sixteen trails at once is spaghetti, so the current
-solution is: all trails very faint by default, and picking one sector from a
-dropdown makes that trail bright and everything else nearly invisible. Better
-ideas welcome; this is the part most worth rethinking.
+line into the current dot. Sixteen trails at once is spaghetti, so the chosen
+sector's trail is drawn bright and the other fifteen sit at 13% opacity: still
+visible as context, not competing. Better ideas welcome; this is the part most
+worth rethinking.
+
+**Dots never dim.** One sector is always in focus, so fading the others would
+leave fifteen of the sixteen washed out permanently — and sixteen labelled
+positions *are* the map. Focus is additive instead: the chosen sector's dot is
+drawn larger (20px vs 12px). Keep that principle whatever the visual language.
 
 `mixed` means the short and medium timeframes disagree. Currently drawn as a
 hollow dot instead of a filled one. It's a "trust this less" marker.
@@ -117,16 +123,32 @@ FADED      — Data is older than expected
 TRAIL      — Where it has been over the last 6 weeks
 ```
 
-## The stock drill-down
+## The one control
+
+Sits directly under the map heading, above the chart:
 
 ```
-Which stocks are leading
+Pick a sector
+Grows it on the map, brightens its path, and lists its stocks below.
+Opens on the strongest sector.
+```
+
+It is a plain Streamlit `selectbox` today, listing all 16 display names
+strongest-first. It is the only control in the page body — everything else
+lives in the sidebar. Worth redesigning: sector chips, a segmented control, or
+clicking a dot on the map directly would all beat a dropdown here.
+
+## The stock drill-down
+
+The heading carries the chosen sector, so the table never floats unlabelled:
+
+```
+Leading stocks in Consumer Durables
 Ranked inside the sector, so a stock scores well on its own merit rather than
 because its whole sector is hot.
 ```
 
-A dropdown picks the sector; it opens on the strongest one. Real output for
-Consumer Durables:
+Real output for Consumer Durables:
 
 | Stock | Score | Strength in sector | Momentum | Money flow |
 |---|---:|---|---|---|
@@ -178,12 +200,25 @@ signal. Positive means the sector did better over that stretch.
 | Energy | −3.6% | −7.9% | +5.8% | +6.9% | AEGISLOG +83%, ADANIENSOL +19%, ABB +15% |
 | FMCG | −1.1% | −9.5% | −6.2% | −16.3% | RADICO +28%, UNITDSPR +12%, NESTLEIND +0% |
 
-The last column names the three constituents with the biggest excess return
-over the 3-month horizon the table sorts on. Note FMCG: the sector is −9.5%
+The last column names the three best-performing liquid current members over
+the 3-month horizon the table sorts on. They are **not contribution figures** —
+decomposing a cap-weighted sector return needs point-in-time index weights, and
+these are equal-weighted excess returns over today's members. Don't design a
+visual that implies these names produced the row's number (no "drivers of",
+no arrows from names to the percentage). Note FMCG: the sector is −9.5%
 while its best stock is +28%. **A sector being behind the market does not mean
 its stocks are**, and the design must not imply otherwise — no row-level red
 wash that would swallow the names, no framing that reads as "these stocks
 caused this number".
+
+Its tooltip states the limitation rather than hiding it, which is the house
+style for anything on this page that could be mistaken for a recommendation:
+
+> The constituents with the biggest excess return over the same stretch,
+> measured against the same Nifty 500. Liquid current members only; membership
+> changes during the period are not reconstructed. A sector can be behind the
+> market and still hold stocks well ahead of it. This is what already happened
+> — not a pick or the ranking above.
 
 This column is currently plain text and the widest thing in the table. It's a
 candidate for something better: chips, a small inline bar per name, or names
@@ -203,7 +238,8 @@ of sparklines, or something else entirely are all fair game.
 
 Sidebar controls: `Time frame` (short / medium / long), `Show rotation trails`,
 `Show raw numbers`, and on the owner's machine only, `Refresh data` and
-`Include delivery %`.
+`Include delivery %`. Everything in the sidebar is a setting; the one control
+in the page body (`Pick a sector`) is the only thing a casual reader touches.
 
 A collapsed section titled **Every sector, in a table** sits between the stocks
 and the growth strip, holding all 16 sectors with columns

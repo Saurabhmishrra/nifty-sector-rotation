@@ -82,9 +82,9 @@ which belongs only on your own machine.
     ./scripts/dashboard.sh
 
 The page is ordered the way the question is actually asked: four cards answer
-it in one line, then the map, then **Which stocks are leading** directly under
-it (opening on the strongest sector) — the same question one level down — then
-longer-run growth at the bottom.
+it in one line, then the map, then **Leading stocks in <sector>** directly
+under it — the same question one level down, and the heading names the sector
+so the table never floats unlabelled — then longer-run growth at the bottom.
 
 The stock table shows plain words, not the engine's internals. "Strongest in
 sector" is the percentile rank the scorer already computes; the RRG value it
@@ -118,9 +118,14 @@ This is context, not signal: nothing is scored or ranked from it, which is why
 it carries no validation caveat. A horizon shows `—` until the cache holds
 enough history (12 months needs ~253 daily index files).
 
-Its last column, **Best vs market**, names the constituents with the largest
-excess return over the horizon the table sorts on, so the strip answers "which
-names was that" without clicking through sixteen drills. Three things about it:
+Its last column, **Best vs market**, names the best-performing liquid current
+members over the horizon the table sorts on, so the strip gives a read on each
+sector's names without clicking through sixteen drills. Four things about it:
+
+- These are **not contribution figures.** Decomposing a cap-weighted sector
+  return requires point-in-time index weights; these are equal-weighted excess
+  returns over today's members. The column says which names did well, never
+  which names produced the sector's number.
 
 - It is measured over **one** horizon (`LEADERS_HORIZON`, currently 3 months),
   deliberately the one the table sorts by. Names picked over a different
@@ -134,6 +139,10 @@ names was that" without clicking through sixteen drills. Three things about it:
   today's constituent list, so a stock added mid-window still shows the full
   window. Fine for a labelled "what has been working" strip; nothing downstream
   consumes it.
+- A sector whose members are mostly unpriced gets **no list at all** rather
+  than one drawn from whatever survived. Coverage is measured before the
+  liquidity floor, so an illiquid-but-priced member is a legitimate exclusion
+  while a missing endpoint price is a broken cohort.
 
 Colour is strict: green is ahead and extending, amber ahead but fading, blue
 behind but turning, red behind and slipping, grey inside the neutral band.
