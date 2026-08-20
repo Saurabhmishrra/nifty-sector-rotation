@@ -139,8 +139,11 @@ def freshness(snap) -> tuple[str, bool]:
     if as_of is None:
         return C.FRESHNESS_STALE.format(date="unknown", coverage=label), True
     date = pd.Timestamp(as_of).date()
+    # Measured against the last session NSE should have published, not against
+    # today: before the evening archives land, today's close does not exist
+    # anywhere, and calling that "STALE" burned the warning on normal data.
     lag = len(pd.bdate_range(pd.Timestamp(as_of).normalize(),
-                             pd.Timestamp.today().normalize())) - 1
+                             pipeline.expected_session())) - 1
     if lag > defaults.MAX_PRICE_LAG_BDAYS or coverage < universe:
         return C.FRESHNESS_STALE.format(date=date, coverage=label), True
     if lag >= 1:

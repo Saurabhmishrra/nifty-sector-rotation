@@ -34,7 +34,8 @@ those. Family always sees the latest EOD scan; the cloud has nothing to break.
 
 ## The daily habit
 
-After market close (~19:00 IST), run one command:
+After the EOD archives land (~19:00 IST, `EOD_PUBLISH_HOUR_IST`), run one
+command:
 
     ./scripts/eod.sh
 

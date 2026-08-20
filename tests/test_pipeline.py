@@ -459,3 +459,38 @@ def test_leaders_refuse_a_sector_with_truncated_price_coverage():
 def test_leaders_reject_nonpositive_top():
     with pytest.raises(ValueError, match="top"):
         _leaders(top=0)
+
+
+# --- expected_session: NSE publishes after the close, not at it -------------
+
+@pytest.mark.parametrize("now,expected,why", [
+    ("2026-08-20 09:33", "2026-08-19", "market open, archives not out"),
+    ("2026-08-20 15:45", "2026-08-19", "after the close, before publication"),
+    ("2026-08-20 18:59", "2026-08-19", "one minute before the cutoff"),
+    ("2026-08-20 19:00", "2026-08-20", "archives are out"),
+    ("2026-08-20 23:30", "2026-08-20", "late evening"),
+    ("2026-08-22 11:00", "2026-08-21", "Saturday rolls back to Friday"),
+    ("2026-08-23 11:00", "2026-08-21", "Sunday rolls back to Friday"),
+    ("2026-08-24 08:00", "2026-08-21", "Monday morning, still Friday's close"),
+    ("2026-08-24 20:00", "2026-08-24", "Monday evening, Monday's close"),
+])
+def test_expected_session_waits_for_the_evening_archives(now, expected, why):
+    """Treating *today* as the expected session made every reading between
+    market open and ~19:00 IST look a business day behind, on data as fresh as
+    data can be: the cockpit stamped STALE across the whole trading day and
+    scripts/publish.py refused to build a bundle at all before evening."""
+    got = pipeline.expected_session(now=pd.Timestamp(now))
+    assert got == pd.Timestamp(expected), why
+
+
+def test_a_weekend_rollback_is_never_pushed_back_a_second_time():
+    """The cutoff only applies to a session that is actually today. Friday's
+    archive is long out by Saturday morning, so Saturday must not roll to
+    Thursday."""
+    saturday = pipeline.expected_session(now=pd.Timestamp("2026-08-22 06:00"))
+    assert saturday == pd.Timestamp("2026-08-21")
+
+
+def test_an_explicit_override_still_wins():
+    assert pipeline.expected_session("2026-01-02") == pd.Timestamp("2026-01-02")
+    assert pipeline._expected_session("2026-01-02") == pd.Timestamp("2026-01-02")

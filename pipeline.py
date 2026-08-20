@@ -44,11 +44,34 @@ def _business_lag(last, target) -> int:
     return int(np.busday_count(last_date, target_date))
 
 
-def _expected_session(expected_session=None) -> pd.Timestamp:
-    if expected_session is not None:
-        return pd.Timestamp(expected_session).normalize()
-    today = pd.Timestamp.today().normalize()
-    return pd.Timestamp(np.busday_offset(today.date(), 0, roll="backward"))
+def expected_session(override=None, *, now=None) -> pd.Timestamp:
+    """The most recent session NSE should already have published.
+
+    Treating *today* as the expected session made every reading between market
+    open and the EOD archives landing (~19:00 IST) look "1 business day
+    behind", on data that was as fresh as data could be. The cockpit
+    desaturated itself and stamped STALE across the whole trading day, and
+    scripts/publish.py refused to build a bundle at all before evening.
+
+    Holidays are still not modelled — numpy knows weekends, not the NSE
+    calendar — so a holiday reads as one session behind until the next
+    session publishes. The `.missing` markers in the cache carry that case.
+    """
+    if override is not None:
+        return pd.Timestamp(override).normalize()
+    now = (pd.Timestamp.now(tz=defaults.MARKET_TZ) if now is None
+           else pd.Timestamp(now))
+    session = pd.Timestamp(np.busday_offset(now.date(), 0, roll="backward"))
+    # `session < now.date()` means today is a weekend or was rolled back, so
+    # that session's archive is long since out.
+    if session.date() == now.date() and now.hour < defaults.EOD_PUBLISH_HOUR_IST:
+        session = pd.Timestamp(
+            np.busday_offset(session.date(), -1, roll="backward"))
+    return session
+
+
+def _expected_session(override=None) -> pd.Timestamp:
+    return expected_session(override)
 
 
 def sector_scan(*, refresh: bool = False,

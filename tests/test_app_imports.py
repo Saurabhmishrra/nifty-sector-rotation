@@ -274,3 +274,27 @@ def test_one_sector_control_drives_both_the_map_and_the_table():
                    and n.func.value.id == "st"]
     assert len(selectboxes) == 1, "the page grew a second sector dropdown"
     assert "highlight = sector" in source
+
+
+def test_freshness_is_ok_on_the_latest_published_session(app_module, monkeypatch):
+    """The banner must not cry wolf. Before the evening archives land, the
+    previous session's close is the freshest that exists anywhere — calling it
+    STALE and desaturating the page spends the warning on normal data."""
+    session = pd.Timestamp("2026-08-19")
+    monkeypatch.setattr(app_module.pipeline, "expected_session",
+                        lambda *a, **k: session)
+    snap = _snap()
+    snap.attrs.update({"as_of": session, "coverage": 16, "universe": 16})
+    text, degraded = app_module.freshness(snap)
+    assert not degraded
+    assert not text.startswith("STALE")
+
+
+def test_freshness_still_flags_a_genuinely_missed_session(app_module, monkeypatch):
+    monkeypatch.setattr(app_module.pipeline, "expected_session",
+                        lambda *a, **k: pd.Timestamp("2026-08-20"))
+    snap = _snap()
+    snap.attrs.update({"as_of": pd.Timestamp("2026-08-18"),
+                       "coverage": 16, "universe": 16})
+    text, degraded = app_module.freshness(snap)
+    assert degraded and text.startswith("STALE")

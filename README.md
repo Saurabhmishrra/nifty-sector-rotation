@@ -100,6 +100,13 @@ came from is a z-score rescaled around 100 that reads like a price. Tick
 - **Faded** means the data is behind. If prices are stale or a sector is
   missing, the whole page desaturates rather than quietly showing old numbers
   as though they were current.
+
+  "Behind" is measured against the last session NSE should already have
+  published (`EOD_PUBLISH_HOUR_IST`, 19:00), not against today. The archives
+  land after the close, so before evening the previous session's close is the
+  freshest that exists anywhere. Measuring against today marked every reading
+  from market open to publication as STALE — and made `scripts/publish.py`
+  refuse to build a bundle for most of the working day — on current data.
 - **The trail** is the last six weeks, so you can tell whether a sector is
   arriving in a quadrant or leaving it. All sixteen trails at once are texture,
   not information, so the sector in focus gets the bright one.

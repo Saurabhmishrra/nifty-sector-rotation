@@ -80,6 +80,11 @@ ADTV_WINDOW = 20
 # with a single shared backfill.
 INDEX_LOOKBACK_BDAYS = 300   # 12M growth needs 253 bars; 300 leaves headroom
 MAX_PRICE_LAG_BDAYS = 0
+# NSE publishes the daily index and bhavcopy archives after the close, not at
+# it. Before this hour the freshest close that can exist is the *previous*
+# session, so "today" is the wrong yardstick for whether data is behind.
+MARKET_TZ = "Asia/Kolkata"
+EOD_PUBLISH_HOUR_IST = 19
 VALIDATION_COST_BPS = 10.0
 
 WEIGHTS = {"rs": 0.40, "momentum": 0.30, "moneyflow": 0.30}
