@@ -2,8 +2,9 @@
 
 The deployed app never fetches from NSE — datacentre IPs are unreliable
 against `nsearchives.nseindia.com`. Instead, your Mac publishes the computed
-results (`publish/`, ~100 KB) to GitHub daily, and the cloud app only reads
-those. Family always sees the latest EOD scan; the cloud has nothing to break.
+results (`publish/`) to GitHub daily, and the cloud app only reads those.
+`publish/manifest.json` is the Core bundle and `publish/themes/` is the Themes
+bundle. Family always sees the latest EOD scan; the cloud has nothing to break.
 
 ## One-time setup (~15 minutes)
 
@@ -43,7 +44,9 @@ To open the dashboard locally *with* the Refresh button, use
 `./scripts/dashboard.sh` — a bare `streamlit run app.py` is read-only by
 design.
 
-That refreshes the NSE caches, rebuilds `publish/`, commits it, and pushes.
+That refreshes the NSE caches, builds and validates both universes, swaps the
+complete `publish/` release atomically, commits it, and pushes. A failed Themes
+build therefore cannot erase the previous good Themes bundle.
 Streamlit Cloud picks up the push automatically within a minute or two.
 
 If you skip a day (or it's a weekend), the app keeps showing the last

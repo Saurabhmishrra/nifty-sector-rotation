@@ -1,9 +1,10 @@
 {
   "schema": 1,
-  "generated_at": "2026-08-20T04:07:15.064287+00:00",
-  "as_of": "2026-08-19 00:00:00",
+  "generated_at": "2026-08-21T05:05:25.849232+00:00",
+  "as_of": "2026-08-20 00:00:00",
   "coverage": 16,
   "universe": 16,
+  "universe_key": "core",
   "sectors": [
     "AUTO",
     "BANK",

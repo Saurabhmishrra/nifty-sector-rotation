@@ -18,11 +18,15 @@ def _fmt(v, spec=".2f"):
 def render_scan(snap: pd.DataFrame) -> Table:
     as_of = snap.attrs.get("as_of")
     coverage = snap.attrs.get("coverage", len(snap))
-    universe = snap.attrs.get("universe", len(defaults.SECTORS))
+    universe_key = snap.attrs.get("universe_key", defaults.DEFAULT_UNIVERSE)
+    universe = snap.attrs.get(
+        "universe", len(defaults.universe_indices(universe_key)))
+    label = defaults.UNIVERSE_LABELS[universe_key]
+    noun = defaults.UNIVERSE_NOUNS[universe_key].title()
     suffix = f" · as of {pd.Timestamp(as_of).date()}" if as_of is not None else ""
-    t = Table(title=f"Sector RRG vs Nifty 500 ({defaults.RANK_WINDOW} window; "
+    t = Table(title=f"{label} RRG vs Nifty 500 ({defaults.RANK_WINDOW} window; "
                     f"coverage {coverage}/{universe}){suffix}")
-    for col in ("Sector", "RSR 10d", "RSR 21d", "RSR 63d", "Mom 21d",
+    for col in (noun, "RSR 10d", "RSR 21d", "RSR 63d", "Mom 21d",
                 "Quadrant", "Direction", "Mixed"):
         t.add_column(col)
     for name, row in snap.iterrows():
@@ -42,7 +46,7 @@ def render_drill(sector: str, scored: pd.DataFrame) -> Table:
     coverage = (f" · priced {priced}/{constituents}"
                 if priced is not None and constituents is not None else "")
     t = Table(title=f"{sector}: top stocks by composite score{coverage}")
-    for col in ("Stock", "Score", "RS vs sector", "Mom vs sector",
+    for col in ("Stock", "Score", "RS vs index", "Mom vs index",
                 "RS vs mkt", "CMF", "Deliv", "Flag"):
         t.add_column(col)
     for sym, row in scored.iterrows():
@@ -71,6 +75,8 @@ def main(argv=None):
 
     p_scan = sub.add_parser("scan", help="rank all sectors vs Nifty 500")
     p_scan.add_argument("--refresh", action="store_true")
+    p_scan.add_argument("--universe", choices=sorted(defaults.UNIVERSE_KEYS),
+                        default=defaults.DEFAULT_UNIVERSE)
     p_scan.add_argument("--drill-leading", action="store_true",
                         help="also drill into every Leading sector")
     p_scan.add_argument("--drill-candidates", action="store_true",
@@ -78,7 +84,7 @@ def main(argv=None):
     p_scan.add_argument("--no-delivery", action="store_true")
 
     p_drill = sub.add_parser("drill", help="rank stocks inside one sector")
-    p_drill.add_argument("sector", choices=sorted(defaults.SECTORS))
+    p_drill.add_argument("sector", choices=sorted(defaults.INDICES))
     p_drill.add_argument("--top", type=int, default=10)
     p_drill.add_argument("--refresh", action="store_true")
     p_drill.add_argument("--no-delivery", action="store_true")
@@ -88,7 +94,8 @@ def main(argv=None):
 
     if args.command == "scan":
         snap = pipeline.sector_scan(refresh=args.refresh,
-                                    capture_membership=args.refresh)
+                                    capture_membership=args.refresh,
+                                    universe_key=args.universe)
         console.print(render_scan(snap))
         if args.drill_leading or args.drill_candidates:
             mask = snap["quadrant_medium"] == "Leading"

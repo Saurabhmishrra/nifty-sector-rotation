@@ -114,15 +114,35 @@ def test_empty_snapshot_does_not_raise():
 
 
 def test_focus_grows_a_dot_and_never_dims_the_others():
-    """Sixteen labelled positions are the map. One sector is always in focus
-    now that a single control drives the chart and the stock table, so
-    subtractive emphasis would leave fifteen sectors permanently washed out."""
+    """All sixteen dots are the map even when crowded labels move to hover."""
     fig = rrg_chart.rrg_figure(_snap(), "medium", highlight="IT")
-    dots = [t for t in fig.data if t.mode == "markers+text"][0]
+    dots = _marker_trace(fig)
     sizes = dict(zip(dots.text, dots.marker.size))
     assert sizes["IT"] > sizes["Metals"]
     # every outline stays a solid hue; a faded dot would be an rgba(...,0.35)
     assert all(str(c).startswith("#") for c in dots.marker.line.color)
+
+
+def test_crowded_labels_never_overprint_and_focus_always_keeps_its_name():
+    names = ["HEALTHCARE", "INFRA", "ENERGY", "OIL_GAS",
+             "FMCG", "FIN_SERVICE", "BANK", "PVT_BANK"]
+    snap = pd.DataFrame(
+        {"ratio_medium": [99.88, 99.91, 99.94, 99.97,
+                          100.00, 100.03, 100.06, 100.09],
+         "mom_medium": [100.12, 100.10, 100.08, 100.06,
+                        100.04, 100.02, 100.00, 99.98],
+         "quadrant_medium": ["Neutral"] * len(names),
+         "mixed": [False] * len(names)}, index=names)
+
+    fig = rrg_chart.rrg_figure(snap, "medium", highlight="HEALTHCARE")
+    label_trace = next(t for t in fig.data if t.name == "labels")
+    shown = [text for text in label_trace.text if text]
+
+    assert "Healthcare" in shown
+    assert len(shown) < len(names), "colliding labels should move to hover"
+    assert set(_marker_trace(fig).text) == {
+        "Healthcare", "Infrastructure", "Energy", "Oil & Gas", "FMCG",
+        "Financial Services", "Banks", "Private Banks"}
 
 
 def test_unfocused_trails_stay_visible_as_context():

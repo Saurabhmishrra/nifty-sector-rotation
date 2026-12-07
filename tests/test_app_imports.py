@@ -125,16 +125,17 @@ def test_deploy_mode_never_calls_pipeline(app_module, monkeypatch, tmp_path):
     import publish_store as ps
     snap = _snap()
     snap.attrs.update({"as_of": pd.Timestamp("2026-08-14"),
-                       "coverage": 16, "universe": 16})
+                       "coverage": 2, "universe": 16})
     ps.write_bundle(tmp_path, snap, {"medium": {}}, {})
     monkeypatch.setattr(app_module, "PUBLISH_DIR", tmp_path)
     monkeypatch.setattr(app_module.pipeline, "sector_scan",
                         lambda **k: (_ for _ in ()).throw(
                             AssertionError("pipeline called in deploy mode")))
     app_module._scan_published.clear()
-    got = app_module._scan_published(ps.read_manifest(tmp_path)["generated_at"])
+    got = app_module._scan_published(
+        "core", ps.read_manifest(tmp_path)["generated_at"])
     assert got.loc["IT", "ratio_medium"] == 102.0
-    assert got.attrs["coverage"] == 16
+    assert got.attrs["coverage"] == 2
 
 
 def test_code_version_tracks_the_modules_that_build_cached_frames(app_module, tmp_path):
@@ -197,8 +198,11 @@ def test_sections_run_map_then_stocks_then_growth():
         names = [child.attr for arg in call.args for child in ast.walk(arg)
                  if isinstance(child, ast.Attribute)
                  and isinstance(child.value, ast.Name) and child.value.id == "C"]
-        assert names, f"subheader on line {call.lineno} does not use viz.copy"
-        headings.append(names[0])
+        constants = [name for name in names
+                     if name in {"MAP_HEADING", "DRILL_HEADING",
+                                 "GROWTH_HEADING"}]
+        assert constants, f"subheader on line {call.lineno} does not use viz.copy"
+        headings.append(constants[0])
     assert headings == ["MAP_HEADING", "DRILL_HEADING", "GROWTH_HEADING"]
 
 
@@ -217,7 +221,7 @@ def test_refresh_calls_are_not_cached_by_boolean_argument():
     assert "refresh" not in scan_args
     assert "refresh" not in drill_args
     assert drill_args[:2] == ["sector", "include_delivery"]
-    assert set(scan_args) <= {"code_version"}
+    assert set(scan_args) <= {"universe_key", "code_version"}
     source = Path(PROJECT_ROOT / "app.py").read_text()
     for name in ("_scan", "_drill", "_trails", "_growth", "_leaders"):
         assert f"{name}.clear()" in source
@@ -251,14 +255,28 @@ def test_refresh_action_renders_the_fresh_snapshot_and_trails_pair(
                         lambda *args, **kwargs: AcquiredLock())
 
     snap, trails = app_module._local_sector_view(
-        "medium", "code-version", refresh=True, show_trails=True)
+        "core", "medium", "code-version", refresh=True, show_trails=True)
 
     assert snap is fresh_snap
     assert trails is fresh_trails
     stale_trails.assert_not_called()
     stale_trails.clear.assert_called_once_with()
     paired_refresh.assert_called_once_with(
-        window="medium", refresh=True, capture_membership=True)
+        window="medium", refresh=True, capture_membership=True,
+        universe_key="core")
+
+
+def test_each_universe_has_an_independent_bundle_and_cache_key(app_module):
+    import inspect
+
+    assert app_module._bundle_root("core") == app_module.PUBLISH_DIR
+    assert app_module._bundle_root("themes") == app_module.PUBLISH_DIR / "themes"
+    for fn in (app_module._scan, app_module._trails, app_module._growth,
+               app_module._leaders, app_module._scan_published,
+               app_module._trails_published, app_module._growth_published,
+               app_module._leaders_published, app_module._validate_published):
+        wrapped = getattr(fn, "__wrapped__", fn)
+        assert "universe_key" in inspect.signature(wrapped).parameters
 
 
 def test_one_sector_control_drives_both_the_map_and_the_table():

@@ -1,8 +1,9 @@
 # Sector Rotation Scanner
 
-NSE sector rotation & money-flow scanner. RRG relative strength of all 16 Nifty
-sectoral indices vs Nifty 500, with a stock-level drill-down blending RS rank,
-RS-momentum rank, and money-flow confirmation (CMF-20 + NSE delivery %).
+NSE sector and theme rotation scanner. The validated **Core sectors** view keeps
+the original 16-index cohort unchanged; a separate **Themes** view compares
+Nifty India Defence, Energy, and Infrastructure. Both use RRG relative strength
+vs Nifty 500 and the same stock-level money-flow drill-down.
 
 Research tool only — not financial advice.
 
@@ -19,6 +20,7 @@ Plan: `docs/superpowers/plans/2026-08-11-sector-rotation-scanner.md`
 
     ./scripts/eod.sh                             # daily: refresh + publish + push (see DEPLOY.md)
     venv/bin/python cli.py scan                  # rank the sectors vs Nifty 500
+    venv/bin/python cli.py scan --universe themes  # Defence/Energy/Infrastructure
     venv/bin/python cli.py scan --refresh        # force refetch (daily EOD run)
     venv/bin/python cli.py scan --drill-leading  # + top stocks in each Leading sector
     venv/bin/python cli.py drill AUTO --top 10   # drill into one sector
@@ -50,7 +52,8 @@ bhavcopies. Later runs reuse the cache under `data/`.
   Delivery-enabled rankings require both CMF and delivery data before ranking;
   `--no-delivery` is explicitly labelled as a separate `cmf-only` score mode.
 - Current index OHLC comes from NSE's official daily `ind_close_all` archive,
-  restoring all 16 sectors. Current constituent OHLCV and delivery both come
+  covering the 16 Core indices plus Nifty India Defence. Current constituent
+  OHLCV and delivery both come
   from the official `sec_bhavdata_full` file, avoiding per-ticker throttling and
   keeping stocks and indices on a price-return basis. Obvious split/bonus links
   use NSE's adjusted previous close; actual close is retained for ADTV.
@@ -81,7 +84,10 @@ which belongs only on your own machine.
 
     ./scripts/dashboard.sh
 
-The page is ordered the way the question is actually asked: four cards answer
+Choose **Core sectors** or **Themes** in the sidebar. Defence is intentionally
+not mixed into the validated 16-index cohort: changing the comparison set would
+change the product and invalidate like-for-like historical results. The page is
+then ordered the way the question is actually asked: four cards answer
 it in one line, then the map, then **Leading stocks in <sector>** directly
 under it — the same question one level down, and the heading names the sector
 so the table never floats unlabelled — then longer-run growth at the bottom.
@@ -116,7 +122,8 @@ section: the chosen sector's dot grows on the map, its trail brightens, and the
 table under the map lists its stocks. There used to be two dropdowns — one over
 the map labelled "Highlight" and one over the table — which asked for the same
 choice twice and gave the first nothing visible to do. Note that focus is
-*additive*: no dot ever dims, because sixteen labelled positions are the map.
+*additive*: no dot ever dims, because all sixteen positions are the map. Labels
+that cannot fit cleanly stay available on hover instead of being overprinted.
 
 At the bottom, **How much each sector beat the market by** shows plain excess
 returns over 1, 3, 6 and 12 months — positive means it beat the Nifty 500 over
@@ -158,7 +165,8 @@ direction.
 
 ## Point-in-time constituent history
 
-Each refreshed daily scan stores the observed membership of all 16 sectors
+Each refreshed daily scan stores the observed membership of its selected
+universe
 under `data/constituents/history/`. `validate_stocks.py` only uses a snapshot
 that existed on or before its signal date. It deliberately exits with a clear
 message until enough genuine snapshots and later prices have accumulated;
@@ -166,7 +174,9 @@ today's membership is never projected backward to fabricate a result.
 
 ## Walk-forward results
 
-`scripts/validate.py` computes the signal at close *t*, enters at *t+1*, holds
+Validation remains scoped to the original 16-index Core universe; adding a
+new theme to a historical cohort without equivalent point-in-time data would
+change the experiment. `scripts/validate.py` computes the signal at close *t*, enters at *t+1*, holds
 Leading sectors equal-weight, deducts 10 bps per invested rebalance, and uses
 cash when no sector is Leading. Missing future exits exclude the whole basket
 rather than reweighting survivors. Ten years of daily history (2016-08-11 to
@@ -190,7 +200,7 @@ validation begins only after enough prospective membership history exists.
 
 ## Layout
 
-    config/defaults.py     all tunables: symbols, windows, weights, thresholds
+    config/defaults.py     typed index registry, universes, and all tunables
     data_layer/market.py   routes official NSE current prices / Yahoo research
     data_layer/yahoo.py    split-only-adjusted legacy research OHLCV cache
     data_layer/nse.py      index/stock OHLCV, delivery ETL, membership snapshots

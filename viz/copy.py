@@ -105,12 +105,12 @@ def sector_name(key: str) -> str:
     return SECTOR_DISPLAY_NAMES.get(key, key.replace("_", " ").title())
 
 
-def rank_phrase(rank: float) -> str:
+def rank_phrase(rank: float, noun: str = "sector") -> str:
     """A percentile within the drilled sector, said plainly."""
     if rank is None or rank != rank:            # NaN
         return "—"
     if rank >= 0.999:
-        return "Strongest in sector"
+        return f"Strongest in {noun}"
     if rank >= 0.80:
         return "Top 20%"
     if rank >= 2 / 3:
@@ -159,3 +159,10 @@ DRILL_BLURB = ("Ranked inside the sector, so a stock scores well on its own "
 MAP_HEADING = "Where every sector sits"
 MAP_BLURB = ("Right of centre means relative strength is above its recent norm; "
              "above centre means that strength is still building.")
+
+
+def for_noun(sector_copy: str, noun: str) -> str:
+    """Adapt approved sector copy for another index universe."""
+    if noun not in {"sector", "theme"}:
+        raise ValueError(f"unsupported index noun {noun!r}")
+    return sector_copy if noun == "sector" else sector_copy.replace("sector", noun)

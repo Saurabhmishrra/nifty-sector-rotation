@@ -32,7 +32,8 @@ def write_bundle(root: Path, scan: pd.DataFrame,
                  growth: tuple[pd.DataFrame, pd.Series] | None = None,
                  unavailable: dict[str, str] | None = None,
                  leaders: dict[str, list[tuple[str, float]]] | None = None,
-                 leaders_horizon: str | None = None) -> None:
+                 leaders_horizon: str | None = None,
+                 universe_key: str = defaults.DEFAULT_UNIVERSE) -> None:
     """Build the whole bundle in a staging directory, then swap it in.
 
     Writing in place let a failed drill leave the previous day's
@@ -40,6 +41,19 @@ def write_bundle(root: Path, scan: pd.DataFrame,
     with the *new* scan's as_of — yesterday's pick presented as today's. A
     staging directory starts empty, so a stale artifact cannot survive.
     """
+    allowed = defaults.universe_indices(universe_key)
+    scan_key = scan.attrs.get("universe_key", universe_key)
+    if scan_key != universe_key:
+        raise BundleInvalid(
+            f"scan belongs to universe {scan_key!r}, not {universe_key!r}")
+    if scan.attrs.get("universe") != len(allowed):
+        raise BundleInvalid(
+            f"scan universe size {scan.attrs.get('universe')!r} does not match "
+            f"{universe_key!r} ({len(allowed)})")
+    if scan.attrs.get("coverage") != len(scan):
+        raise BundleInvalid(
+            f"scan has {len(scan)} row(s) but declares coverage "
+            f"{scan.attrs.get('coverage')!r}")
     root = Path(root)
     root.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(dir=root.parent,
@@ -68,6 +82,7 @@ def write_bundle(root: Path, scan: pd.DataFrame,
             "as_of": str(scan.attrs.get("as_of", "")),
             "coverage": scan.attrs.get("coverage"),
             "universe": scan.attrs.get("universe"),
+            "universe_key": universe_key,
             "sectors": sorted(drills),
             "unavailable": dict(unavailable or {}),
             # The horizon travels with the data: a leaders column read under
@@ -110,7 +125,14 @@ def _resolved_root(root: Path) -> Path:
     if root.exists():
         return root
     backup = root.with_name(f".{root.name}.previous")
-    return backup if backup.exists() else root
+    if backup.exists():
+        return backup
+    # A complete multi-universe release swaps the outer ``publish`` directory.
+    # During that rename, a nested root such as ``publish/themes`` lives under
+    # ``.publish.previous/themes`` rather than ``publish/.themes.previous``.
+    parent_backup = root.parent.with_name(f".{root.parent.name}.previous")
+    nested_backup = parent_backup / root.name
+    return nested_backup if nested_backup.exists() else root
 
 
 def read_manifest(root: Path) -> dict:
@@ -142,7 +164,14 @@ def read_manifest(root: Path) -> dict:
         raise BundleInvalid("manifest 'sectors' must contain only strings")
     if len(manifest["sectors"]) != len(set(manifest["sectors"])):
         raise BundleInvalid("manifest lists duplicate sectors")
-    unknown = [s for s in manifest["sectors"] if s not in defaults.SECTORS]
+    universe_key = manifest.get("universe_key", defaults.DEFAULT_UNIVERSE)
+    if not isinstance(universe_key, str):
+        raise BundleInvalid("manifest universe_key is not a string")
+    try:
+        allowed = defaults.universe_indices(universe_key)
+    except ValueError as exc:
+        raise BundleInvalid(str(exc)) from exc
+    unknown = [s for s in manifest["sectors"] if s not in allowed]
     if unknown:
         raise BundleInvalid(f"manifest lists unknown sector(s): {unknown}")
     try:
@@ -155,14 +184,14 @@ def read_manifest(root: Path) -> dict:
     coverage, universe = manifest["coverage"], manifest["universe"]
     if type(coverage) is not int or type(universe) is not int:
         raise BundleInvalid("manifest coverage and universe must be integers")
-    if universe != len(defaults.SECTORS) or not 0 <= coverage <= universe:
+    if universe != len(allowed) or not 0 <= coverage <= universe:
         raise BundleInvalid("manifest has impossible coverage/universe values")
     unavailable = manifest.get("unavailable", {})
     if not isinstance(unavailable, dict):
         raise BundleInvalid("manifest 'unavailable' is not an object")
     if not all(isinstance(reason, str) for reason in unavailable.values()):
         raise BundleInvalid("manifest unavailable reasons must be strings")
-    bad_unavailable = [s for s in unavailable if s not in defaults.SECTORS]
+    bad_unavailable = [s for s in unavailable if s not in allowed]
     if bad_unavailable:
         raise BundleInvalid(f"manifest has unknown unavailable sector(s): "
                             f"{bad_unavailable}")
@@ -191,8 +220,11 @@ def _validate_frame(frame: pd.DataFrame, required: tuple[str, ...],
     return frame
 
 
-def _validate_sector_index(frame: pd.DataFrame, what: str) -> None:
-    unknown = [str(s) for s in frame.index if str(s) not in defaults.SECTORS]
+def _validate_sector_index(frame: pd.DataFrame, what: str,
+                           manifest: dict) -> None:
+    allowed = defaults.universe_indices(
+        manifest.get("universe_key", defaults.DEFAULT_UNIVERSE))
+    unknown = [str(s) for s in frame.index if str(s) not in allowed]
     if unknown:
         raise BundleInvalid(f"{what} has unknown sector row(s): {unknown[:5]}")
 
@@ -204,6 +236,8 @@ def _attach_attrs(frame: pd.DataFrame, manifest: dict) -> pd.DataFrame:
         frame.attrs["coverage"] = manifest["coverage"]
     if manifest.get("universe") is not None:
         frame.attrs["universe"] = manifest["universe"]
+    frame.attrs["universe_key"] = manifest.get(
+        "universe_key", defaults.DEFAULT_UNIVERSE)
     return frame
 
 
@@ -222,7 +256,11 @@ def read_scan(root: Path) -> pd.DataFrame:
         for column in (f"ratio_{window}", f"mom_{window}", f"quadrant_{window}"))
     required += _REQUIRED_SCAN_COLUMNS + ("direction",)
     _validate_frame(frame, required, "scan.csv")
-    _validate_sector_index(frame, "scan.csv")
+    _validate_sector_index(frame, "scan.csv", manifest)
+    if len(frame) != manifest["coverage"]:
+        raise BundleInvalid(
+            f"scan.csv has {len(frame)} row(s) but manifest declares coverage "
+            f"{manifest['coverage']}")
     allowed_quadrants = {"Leading", "Weakening", "Improving", "Lagging",
                          "Neutral", "N/A"}
     for window in defaults.RRG_WINDOWS:
@@ -241,7 +279,7 @@ def read_trails(root: Path, window: str) -> dict[str, pd.DataFrame]:
     if window not in defaults.RRG_WINDOWS:
         raise BundleInvalid(f"unknown trail window: {window}")
     base = _resolved_root(root)
-    read_manifest(base)
+    manifest = read_manifest(base)
     path = base / f"trails_{window}.csv"
     if not path.exists():
         return {}
@@ -253,7 +291,9 @@ def read_trails(root: Path, window: str) -> dict[str, pd.DataFrame]:
         return {}
     _validate_frame(stacked, ("ratio", "mom"), path.name)
     sectors = stacked.index.get_level_values(0).astype(str)
-    unknown = sorted(set(sectors) - set(defaults.SECTORS))
+    allowed = defaults.universe_indices(
+        manifest.get("universe_key", defaults.DEFAULT_UNIVERSE))
+    unknown = sorted(set(sectors) - set(allowed))
     if unknown:
         raise BundleInvalid(f"{path.name} has unknown sector(s): {unknown}")
     dates = stacked.index.get_level_values(1)
@@ -267,7 +307,7 @@ def read_growth(root: Path) -> tuple[pd.DataFrame, pd.Series]:
     """Empty pair when absent, so a bundle published before the growth strip
     existed still renders the rest of the page."""
     base = _resolved_root(root)
-    read_manifest(base)
+    manifest = read_manifest(base)
     excess_path = base / "growth.csv"
     bench_path = base / "growth_benchmark.csv"
     if not excess_path.exists():
@@ -280,7 +320,7 @@ def read_growth(root: Path) -> tuple[pd.DataFrame, pd.Series]:
     except Exception as exc:                       # noqa: BLE001
         raise BundleInvalid(f"growth artifact is unreadable: {exc}") from exc
     _validate_frame(excess, tuple(), "growth.csv", allow_nan=True)
-    _validate_sector_index(excess, "growth.csv")
+    _validate_sector_index(excess, "growth.csv", manifest)
     unknown_horizons = set(excess.columns) - set(growth_engine.HORIZONS)
     if unknown_horizons:
         raise BundleInvalid(f"growth.csv has unknown horizon(s): "
@@ -314,7 +354,9 @@ def read_leaders(root: Path) -> tuple[dict[str, list[tuple[str, float]]], str]:
     except Exception as exc:                       # noqa: BLE001
         raise BundleInvalid(f"leaders.csv is unreadable: {exc}") from exc
     _validate_frame(frame, ("sector", "symbol", "excess"), "leaders.csv")
-    unknown = sorted({s for s in frame["sector"] if s not in defaults.SECTORS})
+    allowed = defaults.universe_indices(
+        manifest.get("universe_key", defaults.DEFAULT_UNIVERSE))
+    unknown = sorted({s for s in frame["sector"] if s not in allowed})
     if unknown:
         raise BundleInvalid(f"leaders.csv has unknown sector(s): {unknown[:5]}")
     symbols = frame["symbol"].astype(str).str.strip()

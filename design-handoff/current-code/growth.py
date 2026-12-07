@@ -15,7 +15,8 @@ _MISSING = "—"
 
 def growth_table(excess: pd.DataFrame, sort_by: str = "3M",
                  leaders: dict | None = None,
-                 leaders_horizon: str = "") -> pd.DataFrame:
+                 leaders_horizon: str = "",
+                 index_label: str = "Sector") -> pd.DataFrame:
     if excess.empty:
         return pd.DataFrame(columns=list(C.HORIZON_LABELS.values()))
     ordered = [h for h in C.HORIZON_LABELS if h in excess.columns]
@@ -26,7 +27,7 @@ def growth_table(excess: pd.DataFrame, sort_by: str = "3M",
         table[leaders_column(leaders_horizon)] = [
             C.leaders_phrase(leaders.get(key)) for key in table.index]
     table.index = [C.sector_name(k) for k in table.index]
-    table.index.name = "Sector"
+    table.index.name = index_label
     key = C.HORIZON_LABELS.get(sort_by, sort_by)
     if key in table.columns:
         table = table.sort_values(key, ascending=False, na_position="last")

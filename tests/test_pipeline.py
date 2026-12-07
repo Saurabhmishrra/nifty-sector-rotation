@@ -37,6 +37,32 @@ def test_sector_scan_ranks_and_labels():
     assert snap.loc["METAL", "direction"] == "decelerating"
 
 
+def test_theme_scan_requests_and_ranks_only_the_theme_universe():
+    n = 300
+    idx = _dates(n)
+    t = np.arange(n, dtype=float)
+    benchmark = 100.0 * (1.0005 ** t)
+    theme_symbols = [symbol for symbol, _ in defaults.THEMES.values()]
+    panel = pd.DataFrame(
+        {defaults.BENCHMARK_SYMBOL: benchmark,
+         **{symbol: benchmark * (1.0 + 0.00001 * (i + 1) * t**2)
+            for i, symbol in enumerate(theme_symbols)}},
+        index=idx)
+    requested = []
+
+    def fake_panel(symbols, *, refresh=False):
+        requested.append(symbols)
+        return panel.loc[:, symbols]
+
+    snap = pipeline.sector_scan(
+        universe_key="themes", expected_session=idx[-1], panel_fn=fake_panel)
+
+    assert set(snap.index) == set(defaults.THEMES)
+    assert snap.attrs["universe_key"] == "themes"
+    assert snap.attrs["coverage"] == snap.attrs["universe"] == 3
+    assert requested == [[defaults.BENCHMARK_SYMBOL, *theme_symbols]]
+
+
 def test_sector_scan_drops_indices_with_too_little_history(capsys):
     panel = _sector_panel()
     stub_sym = defaults.SECTORS["HEALTHCARE"][0]
@@ -155,6 +181,32 @@ def test_sector_drill_without_delivery():
     )
     assert (out["flag"] == "N/A").all()
     assert out.index[0] == "AAA"
+
+
+def test_defence_theme_drills_through_the_shared_stock_engine():
+    n = 300
+    t = np.arange(n, dtype=float)
+    idx = _dates(n)
+    sector = pd.Series(100.0 * (1.001 ** t), index=idx)
+    benchmark = pd.Series(100.0 * (1.0008 ** t), index=idx)
+    sector_symbol = defaults.INDICES["DEFENCE"][0]
+    stocks = {"BEL": sector * (1 + 0.0001 * t**2),
+              "HAL": sector * (1 + 0.00005 * t**2)}
+
+    out = pipeline.sector_drill(
+        "DEFENCE", include_delivery=False, min_cohort=1,
+        panel_fn=lambda symbols, refresh=False: pd.DataFrame(
+            {sector_symbol: sector,
+             defaults.BENCHMARK_SYMBOL: benchmark}),
+        ohlc_fn=lambda symbol, refresh=False: _stock_ohlc(
+            stocks[symbol.removesuffix(".NS")]),
+        constituents_fn=lambda sector, refresh=False: (
+            list(stocks) if sector == "DEFENCE" else []),
+        delivery_fn=lambda **kwargs: (_ for _ in ()).throw(
+            AssertionError("delivery must not be fetched")))
+
+    assert set(out.index) == {"BEL", "HAL"}
+    assert out.index[0] == "BEL"
 
 
 def test_sector_scan_rejects_stale_series():

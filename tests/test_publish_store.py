@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 import publish_store as ps
+from config import defaults
 
 
 def _scan():
@@ -19,8 +20,20 @@ def _scan():
          "quadrant_long": ["Leading", "Lagging"],
          "mixed": [False, True], "direction": ["accelerating", "decelerating"]},
         index=["IT", "METAL"])
+    for sector in defaults.SECTORS:
+        if sector not in snap.index:
+            snap.loc[sector] = snap.loc["METAL"]
     snap.attrs.update({"as_of": pd.Timestamp("2026-08-14"),
                        "coverage": 16, "universe": 16})
+    return snap
+
+
+def _theme_scan():
+    snap = _scan().iloc[:len(defaults.THEMES)].copy()
+    snap.index = list(defaults.THEMES)
+    snap.attrs.update({"coverage": len(defaults.THEMES),
+                       "universe": len(defaults.THEMES),
+                       "universe_key": "themes"})
     return snap
 
 
@@ -88,6 +101,27 @@ def test_manifest_has_generated_at_and_missing_bundle_raises(tmp_path):
     assert m["sectors"] == ["IT"]
     with pytest.raises(FileNotFoundError):
         ps.read_manifest(tmp_path / "nowhere")
+
+
+def test_theme_bundle_round_trip_uses_its_own_contract(tmp_path):
+    scan = _theme_scan()
+    ps.write_bundle(tmp_path, scan, {"medium": {}}, {"DEFENCE": _drill()},
+                    universe_key="themes")
+
+    manifest = ps.read_manifest(tmp_path)
+    assert manifest["universe_key"] == "themes"
+    assert manifest["sectors"] == ["DEFENCE"]
+    assert ps.read_scan(tmp_path).attrs["universe_key"] == "themes"
+
+
+def test_unknown_manifest_universe_is_rejected(tmp_path):
+    _write(tmp_path)
+    manifest_path = tmp_path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["universe_key"] = "crypto"
+    manifest_path.write_text(json.dumps(manifest))
+    with pytest.raises(ps.BundleInvalid, match="unknown universe"):
+        ps.read_manifest(tmp_path)
 
 
 def test_growth_round_trip(tmp_path):
@@ -206,6 +240,14 @@ def test_scan_missing_a_required_column_is_rejected(tmp_path):
         ps.read_scan(tmp_path)
 
 
+def test_scan_row_count_must_match_declared_coverage(tmp_path):
+    _write(tmp_path)
+    scan = pd.read_csv(tmp_path / "scan.csv", index_col=0)
+    scan.iloc[:-1].to_csv(tmp_path / "scan.csv")
+    with pytest.raises(ps.BundleInvalid, match="declares coverage"):
+        ps.read_scan(tmp_path)
+
+
 def test_a_valid_bundle_still_reads(tmp_path):
     _write(tmp_path)
     assert not ps.read_scan(tmp_path).empty
@@ -226,7 +268,7 @@ def test_manifest_metadata_cannot_inject_markup_into_freshness(tmp_path):
 def test_scan_rejects_string_booleans(tmp_path):
     _write(tmp_path)
     scan = pd.read_csv(tmp_path / "scan.csv", index_col=0)
-    scan["mixed"] = ["not-a-bool", "also-not-a-bool"]
+    scan["mixed"] = "not-a-bool"
     scan.to_csv(tmp_path / "scan.csv")
     with pytest.raises(ps.BundleInvalid, match="boolean"):
         ps.read_scan(tmp_path)
@@ -279,6 +321,18 @@ def test_failed_directory_swap_restores_previous_generation(tmp_path,
 
     assert ps.read_manifest(root)["sectors"] == ["IT"]
     assert ps.read_drill(root, "IT").loc["INFY", "composite"] == 0.9
+
+
+def test_nested_bundle_reads_from_previous_complete_release(tmp_path):
+    root = tmp_path / "publish"
+    nested = root / "themes"
+    scan = _theme_scan()
+    ps.write_bundle(nested, scan, {"medium": {}}, {},
+                    universe_key="themes")
+    previous = tmp_path / ".publish.previous"
+    root.replace(previous)
+
+    assert ps.read_manifest(nested)["universe_key"] == "themes"
 
 
 # --- the leaders column ------------------------------------------------------

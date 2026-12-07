@@ -1,0 +1,4 @@
+,ratio_short,mom_short,quadrant_short,ratio_medium,mom_medium,quadrant_medium,ratio_long,mom_long,quadrant_long,mixed,mixed_pair,as_of,direction
+DEFENCE,100.48458416175791,98.22508853173107,Weakening,101.1210611167478,99.16545493214143,Weakening,101.58962704923509,101.77136262856419,Leading,False,short/medium,2026-08-20,decelerating
+INFRA,99.39726912773432,99.67427071431885,Lagging,99.07717315754876,100.35046273606415,Improving,98.5060735386765,101.85493165413993,Improving,False,short/medium,2026-08-20,accelerating
+ENERGY,97.81658617906834,98.21007816201335,Lagging,98.90642196295704,100.37891430928403,Improving,98.52126786835862,101.41543745799248,Improving,False,short/medium,2026-08-20,accelerating

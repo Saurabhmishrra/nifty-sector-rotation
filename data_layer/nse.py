@@ -15,12 +15,13 @@ from config.defaults import (BHAV_DIR, CONSTITUENTS_DIR,
                              DELIVERY_LOOKBACK_DAYS, DELIVERY_RETRY_BDAYS,
                              EQUITY_LOOKBACK_BDAYS, FETCH_SLEEP, HTTP_HEADERS, INDEX_CLOSE_DIR,
                              INDEX_FETCH_SLEEP, INDEX_LOOKBACK_BDAYS,
-                             INDEX_NAMES_BY_SYMBOL, MIN_BHAV_ROWS,
+                             INDEX_NAMES_BY_SYMBOL, INDEX_REGISTRY,
+                             MIN_BHAV_ROWS,
                              MISSING_MARKER_TTL_HOURS, RATE_LIMIT_BASE_SLEEP,
                              RATE_LIMIT_MAX_SLEEP, RATE_LIMIT_RETRIES,
                              NSE_BHAV_URL, NSE_FETCH_RETRIES,
                              NSE_INDEX_CLOSE_URL, NSE_INDEX_URL,
-                             NSE_RETRY_SLEEP, REQUEST_TIMEOUT, SECTORS)
+                             NSE_RETRY_SLEEP, REQUEST_TIMEOUT, INDICES)
 
 
 class NotFound(Exception):
@@ -120,13 +121,29 @@ def _snapshot_path(slug: str, date: pd.Timestamp) -> Path:
 
 def sector_constituents(sector: str, *, refresh: bool = False,
                         getter=http_get, today=None) -> list[str]:
-    slug = SECTORS[sector][1]
+    slug = INDICES[sector][1]
     path = CONSTITUENTS_DIR / f"{slug}.csv"
     stale = (not path.exists()
              or time.time() - path.stat().st_mtime > CONSTITUENTS_MAX_AGE_DAYS * 86400)
     if refresh or stale:
-        content = getter(NSE_INDEX_URL.format(slug=slug))
-        _constituents_from_bytes(content)  # validate before replacing the cache
+        urls = [NSE_INDEX_URL.format(slug=slug)]
+        official_url = INDEX_REGISTRY[sector].constituents_url
+        if official_url and official_url not in urls:
+            urls.append(official_url)
+        errors = []
+        for url in urls:
+            try:
+                candidate = getter(url)
+                _constituents_from_bytes(candidate)
+            except Exception as exc:  # one official host may block this IP
+                errors.append(f"{url}: {exc}")
+                continue
+            content = candidate
+            break
+        else:
+            raise RuntimeError(
+                f"failed to fetch valid {sector} constituents from every "
+                f"official endpoint: {'; '.join(errors)}")
         _atomic_write(path, content)
         time.sleep(FETCH_SLEEP)
     else:
@@ -145,7 +162,7 @@ def sector_constituents_asof(sector: str, as_of) -> list[str]:
     This deliberately refuses to substitute today's membership for historical
     dates; doing so would introduce constituent look-ahead/survivorship bias.
     """
-    slug = SECTORS[sector][1]
+    slug = INDICES[sector][1]
     cutoff = pd.Timestamp(as_of).normalize()
     folder = CONSTITUENTS_HISTORY_DIR / slug
     candidates = []
@@ -164,7 +181,7 @@ def sector_constituents_asof(sector: str, as_of) -> list[str]:
 
 
 def constituent_snapshot_dates(sector: str) -> list[pd.Timestamp]:
-    slug = SECTORS[sector][1]
+    slug = INDICES[sector][1]
     folder = CONSTITUENTS_HISTORY_DIR / slug
     dates = []
     if folder.exists():

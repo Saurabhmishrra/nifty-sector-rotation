@@ -107,7 +107,7 @@ visible as context, not competing. Better ideas welcome; this is the part most
 worth rethinking.
 
 **Dots never dim.** One sector is always in focus, so fading the others would
-leave fifteen of the sixteen washed out permanently — and sixteen labelled
+leave fifteen of the sixteen washed out permanently — and all sixteen
 positions *are* the map. Focus is additive instead: the chosen sector's dot is
 drawn larger (20px vs 12px). Keep that principle whatever the visual language.
 

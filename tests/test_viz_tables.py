@@ -62,6 +62,15 @@ def test_raw_toggle_adds_the_underlying_numbers():
     assert frame.loc["INFY", "RS vs sector"] == 102.0
 
 
+def test_theme_stock_table_does_not_call_a_theme_a_sector():
+    frame = tables.stock_table(_scored(), raw=True, index_noun="theme")
+    assert "Strength in theme" in frame
+    assert frame.loc["INFY", "Strength in theme"] == "Strongest in theme"
+    assert {"RS vs theme", "Mom vs theme"} <= set(frame)
+    config = tables.stock_column_config(frame, index_noun="theme")
+    assert "same theme" in config["Strength in theme"]["help"]
+
+
 def test_the_why_column_is_gone():
     """It repeated every other column back at the reader and ended with
     mode=cmf+delivery, an internal detail that should never reach a user."""

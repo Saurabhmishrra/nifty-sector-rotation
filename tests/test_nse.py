@@ -77,6 +77,22 @@ def test_constituents_stale_cache_refetches():
     assert len(calls) == 2
 
 
+def test_defence_constituents_fall_back_to_the_official_download(monkeypatch):
+    calls = []
+
+    def fake_get(url):
+        calls.append(url)
+        if "nsearchives" in url:
+            raise nse.RateLimited("regional block")
+        return INDEX_CSV
+
+    symbols = nse.sector_constituents("DEFENCE", getter=fake_get)
+
+    assert symbols == ["COFORGE", "HCLTECH", "INFY"]
+    assert len(calls) == 2
+    assert calls[1].endswith("/ind_niftyindiadefence_list.csv")
+
+
 def test_yahoo_symbol():
     assert nse.yahoo_symbol("INFY") == "INFY.NS"
     assert nse.yahoo_symbol("M&M") == "M&M.NS"

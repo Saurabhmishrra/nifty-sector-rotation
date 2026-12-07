@@ -20,6 +20,11 @@ def _rrg_history(window: int) -> int:
     return 2 * window + window // 2
 
 
+def _universe(universe_key: str) -> dict[str, tuple[str, str]]:
+    """Resolve once at the orchestration boundary; math stays universe-blind."""
+    return defaults.universe_indices(universe_key)
+
+
 def _covers_recent_sessions(series: pd.Series, reference: pd.Series,
                             bars: int) -> bool:
     """Whether ``series`` has a price on every recent reference session.
@@ -77,10 +82,12 @@ def _expected_session(override=None) -> pd.Timestamp:
 def sector_scan(*, refresh: bool = False,
                 strict_coverage: bool = True,
                 capture_membership: bool = False,
+                universe_key: str = defaults.DEFAULT_UNIVERSE,
                 expected_session=None,
                 membership_fn=nse.sector_constituents,
                 panel_fn=market.close_panel) -> pd.DataFrame:
-    sector_syms = {name: ysym for name, (ysym, _) in defaults.SECTORS.items()}
+    indices = _universe(universe_key)
+    sector_syms = {name: ysym for name, (ysym, _) in indices.items()}
     panel = panel_fn([defaults.BENCHMARK_SYMBOL, *sector_syms.values()],
                      refresh=refresh)
     if defaults.BENCHMARK_SYMBOL not in panel.columns:
@@ -130,6 +137,7 @@ def sector_scan(*, refresh: bool = False,
     benchmark_lag = _business_lag(as_of, target)
     snap.attrs.update({"as_of": as_of, "coverage": len(present),
                        "universe": len(sector_syms), "missing": missing,
+                       "universe_key": universe_key,
                        "expected_session": target,
                        "benchmark_lag_bdays": benchmark_lag,
                        "stale": bool(benchmark_lag > defaults.MAX_PRICE_LAG_BDAYS)})
@@ -157,7 +165,7 @@ def sector_drill(sector: str, *, top: int = 10, refresh: bool = False,
                  delivery_fn=nse.delivery_panel) -> pd.DataFrame:
     if top < 1:
         raise ValueError("top must be positive")
-    sector_sym = defaults.SECTORS[sector][0]
+    sector_sym = defaults.INDICES[sector][0]
     requested_as_of = as_of is not None
     index_panel = panel_fn([sector_sym, defaults.BENCHMARK_SYMBOL],
                            refresh=refresh)
@@ -269,6 +277,7 @@ def sector_drill(sector: str, *, top: int = 10, refresh: bool = False,
 
 def sector_trails(*, window: str | None = None, points: int = 6,
                   refresh: bool = False,
+                  universe_key: str = defaults.DEFAULT_UNIVERSE,
                   panel_fn=market.close_panel) -> dict[str, pd.DataFrame]:
     """Recent RRG path per sector, for the map's trails.
 
@@ -276,7 +285,8 @@ def sector_trails(*, window: str | None = None, points: int = 6,
     """
     window = window or defaults.RANK_WINDOW
     w = defaults.RRG_WINDOWS[window]
-    sector_syms = {name: ysym for name, (ysym, _) in defaults.SECTORS.items()}
+    sector_syms = {name: ysym for name, (ysym, _) in
+                   _universe(universe_key).items()}
     panel = panel_fn([defaults.BENCHMARK_SYMBOL, *sector_syms.values()],
                      refresh=refresh)
     if defaults.BENCHMARK_SYMBOL not in panel.columns:
@@ -301,6 +311,7 @@ def sector_snapshot_and_trails(
         *, window: str | None = None, points: int = 6,
         refresh: bool = False, strict_coverage: bool = True,
         capture_membership: bool = False, expected_session=None,
+        universe_key: str = defaults.DEFAULT_UNIVERSE,
         membership_fn=nse.sector_constituents,
         panel_fn=market.close_panel,
         ) -> tuple[pd.DataFrame, dict[str, pd.DataFrame]]:
@@ -313,7 +324,7 @@ def sector_snapshot_and_trails(
     ``sector_trails`` entry points remain separate for their existing cached
     callers; only the explicitly paired operation shares this in-memory panel.
     """
-    sector_symbols = [ysym for ysym, _ in defaults.SECTORS.values()]
+    sector_symbols = [ysym for ysym, _ in _universe(universe_key).values()]
     symbols = [defaults.BENCHMARK_SYMBOL, *sector_symbols]
     panel = panel_fn(symbols, refresh=refresh)
 
@@ -326,21 +337,25 @@ def sector_snapshot_and_trails(
     snap = sector_scan(
         refresh=False, strict_coverage=strict_coverage,
         capture_membership=capture_membership,
+        universe_key=universe_key,
         expected_session=expected_session, membership_fn=membership_fn,
         panel_fn=shared_panel)
     trails = sector_trails(
-        window=window, points=points, refresh=False, panel_fn=shared_panel)
+        window=window, points=points, refresh=False,
+        universe_key=universe_key, panel_fn=shared_panel)
     return snap, trails
 
 
 def sector_growth(*, refresh: bool = False,
+                  universe_key: str = defaults.DEFAULT_UNIVERSE,
                   panel_fn=market.close_panel) -> tuple[pd.DataFrame, pd.Series]:
     """Plain excess return per sector over 1M/3M/6M/12M.
 
     Display context only — nothing ranks or scores off this. Reads the same
     cached close panel as `sector_scan`, so it never fetches.
     """
-    sector_syms = {name: ysym for name, (ysym, _) in defaults.SECTORS.items()}
+    sector_syms = {name: ysym for name, (ysym, _) in
+                   _universe(universe_key).items()}
     panel = panel_fn([defaults.BENCHMARK_SYMBOL, *sector_syms.values()],
                      refresh=refresh)
     if defaults.BENCHMARK_SYMBOL not in panel.columns:
@@ -353,7 +368,9 @@ def sector_growth(*, refresh: bool = False,
 
 
 def sector_leaders(*, horizon: str | None = None, top: int | None = None,
-                   refresh: bool = False, panel_fn=market.close_panel,
+                   refresh: bool = False,
+                   universe_key: str = defaults.DEFAULT_UNIVERSE,
+                   panel_fn=market.close_panel,
                    ohlc_fn=nse.equity_ohlc_panel,
                    constituents_fn=nse.sector_constituents
                    ) -> dict[str, list[tuple[str, float]]]:
@@ -392,7 +409,7 @@ def sector_leaders(*, horizon: str | None = None, top: int | None = None,
     bench = panel[defaults.BENCHMARK_SYMBOL].dropna()
 
     members = {sector: list(constituents_fn(sector, refresh=refresh))
-               for sector in defaults.SECTORS}
+               for sector in _universe(universe_key)}
     symbols = sorted({s for names in members.values() for s in names})
     if not symbols:
         return {}

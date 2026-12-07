@@ -37,3 +37,9 @@ def test_legend_covers_every_encoding():
 def test_freshness_templates_format():
     assert "2026-08-14" in C.FRESHNESS_OK.format(date="2026-08-14", coverage="16/16")
     assert "16/16" in C.FRESHNESS_STALE.format(date="2026-08-14", coverage="16/16")
+
+
+def test_universe_copy_preserves_core_and_names_themes():
+    assert C.for_noun(C.MAP_HEADING, "sector") == "Where every sector sits"
+    assert C.for_noun(C.MAP_HEADING, "theme") == "Where every theme sits"
+    assert C.for_noun(C.FOCUS_LABEL, "theme") == "Pick a theme"

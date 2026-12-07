@@ -24,6 +24,11 @@ PUBLISH_DIR = defaults.PROJECT_ROOT / "publish"
 REFRESH_LOCK = defaults.DATA_DIR / "refresh.lock"
 
 
+def _bundle_root(universe_key: str):
+    return (PUBLISH_DIR if universe_key == defaults.DEFAULT_UNIVERSE
+            else PUBLISH_DIR / universe_key)
+
+
 def _truthy(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() not in ("", "0", "false", "no")
 
@@ -68,8 +73,8 @@ def _code_version() -> str:
 
 
 @st.cache_data(ttl=3600)
-def _scan(code_version: str) -> pd.DataFrame:
-    return pipeline.sector_scan(refresh=False)
+def _scan(universe_key: str, code_version: str) -> pd.DataFrame:
+    return pipeline.sector_scan(refresh=False, universe_key=universe_key)
 
 
 @st.cache_data(ttl=3600)
@@ -79,51 +84,54 @@ def _drill(sector: str, include_delivery: bool, code_version: str) -> pd.DataFra
 
 
 @st.cache_data(ttl=3600)
-def _trails(window: str, code_version: str) -> dict:
-    return pipeline.sector_trails(window=window)
+def _trails(universe_key: str, window: str, code_version: str) -> dict:
+    return pipeline.sector_trails(window=window, universe_key=universe_key)
 
 
 # Deploy-mode readers: keyed on the manifest's generated_at so a data push
 # invalidates the cache; short TTL so a redeployed container notices too.
 @st.cache_data(ttl=3600)
-def _growth(code_version: str):
-    return pipeline.sector_growth()
+def _growth(universe_key: str, code_version: str):
+    return pipeline.sector_growth(universe_key=universe_key)
 
 
 @st.cache_data(ttl=3600)
-def _leaders(code_version: str):
-    return pipeline.sector_leaders(), defaults.LEADERS_HORIZON
+def _leaders(universe_key: str, code_version: str):
+    return (pipeline.sector_leaders(universe_key=universe_key),
+            defaults.LEADERS_HORIZON)
 
 
 @st.cache_data(ttl=600)
-def _scan_published(generated_at: str) -> pd.DataFrame:
-    return publish_store.read_scan(PUBLISH_DIR)
+def _scan_published(universe_key: str, generated_at: str) -> pd.DataFrame:
+    return publish_store.read_scan(_bundle_root(universe_key))
 
 
 @st.cache_data(ttl=600)
-def _growth_published(generated_at: str):
-    return publish_store.read_growth(PUBLISH_DIR)
+def _growth_published(universe_key: str, generated_at: str):
+    return publish_store.read_growth(_bundle_root(universe_key))
 
 
 @st.cache_data(ttl=600)
-def _trails_published(window: str, generated_at: str) -> dict:
-    return publish_store.read_trails(PUBLISH_DIR, window)
+def _trails_published(universe_key: str, window: str,
+                      generated_at: str) -> dict:
+    return publish_store.read_trails(_bundle_root(universe_key), window)
 
 
 @st.cache_data(ttl=600)
-def _drill_published(sector: str, generated_at: str) -> pd.DataFrame:
-    return publish_store.read_drill(PUBLISH_DIR, sector)
+def _drill_published(universe_key: str, sector: str,
+                     generated_at: str) -> pd.DataFrame:
+    return publish_store.read_drill(_bundle_root(universe_key), sector)
 
 
 @st.cache_data(ttl=600)
-def _leaders_published(generated_at: str):
-    return publish_store.read_leaders(PUBLISH_DIR)
+def _leaders_published(universe_key: str, generated_at: str):
+    return publish_store.read_leaders(_bundle_root(universe_key))
 
 
 @st.cache_data(ttl=600)
-def _validate_published(generated_at: str) -> dict:
+def _validate_published(universe_key: str, generated_at: str) -> dict:
     """Validate the complete generation before any part reaches the UI."""
-    return publish_store.validate_bundle(PUBLISH_DIR)
+    return publish_store.validate_bundle(_bundle_root(universe_key))
 
 
 def freshness(snap) -> tuple[str, bool]:
@@ -134,7 +142,9 @@ def freshness(snap) -> tuple[str, bool]:
     """
     as_of = snap.attrs.get("as_of")
     coverage = snap.attrs.get("coverage", len(snap))
-    universe = snap.attrs.get("universe", len(defaults.SECTORS))
+    fallback = defaults.universe_indices(
+        snap.attrs.get("universe_key", defaults.DEFAULT_UNIVERSE))
+    universe = snap.attrs.get("universe", len(fallback))
     label = f"{coverage}/{universe}"
     if as_of is None:
         return C.FRESHNESS_STALE.format(date="unknown", coverage=label), True
@@ -167,7 +177,8 @@ def _render_legend() -> None:
                 unsafe_allow_html=True)
 
 
-def _local_sector_view(window: str, code_version: str, refresh: bool,
+def _local_sector_view(universe_key: str, window: str, code_version: str,
+                       refresh: bool,
                        show_trails: bool):
     """Return the snapshot and its trails as one coherent render pair.
 
@@ -176,8 +187,9 @@ def _local_sector_view(window: str, code_version: str, refresh: bool,
     price panel, and invalidates the old entries only after that pair succeeds.
     """
     def cached_view():
-        snap = _scan(code_version)
-        trails = _trails(window, code_version) if show_trails else None
+        snap = _scan(universe_key, code_version)
+        trails = (_trails(universe_key, window, code_version)
+                  if show_trails else None)
         return snap, trails
 
     if not refresh:
@@ -190,7 +202,8 @@ def _local_sector_view(window: str, code_version: str, refresh: bool,
             return cached_view()
         try:
             snap, trails = pipeline.sector_snapshot_and_trails(
-                window=window, refresh=True, capture_membership=True)
+                window=window, refresh=True, capture_membership=True,
+                universe_key=universe_key)
         except Exception as exc:                    # noqa: BLE001
             st.error(f"Refresh failed ({exc}). Showing the last good data "
                      f"instead.")
@@ -208,6 +221,11 @@ def main():
     st.set_page_config(page_title="Sector Rotation", layout="wide")
 
     deployed = _deployed()
+    universe_key = st.sidebar.radio(
+        "Universe", list(defaults.UNIVERSE_KEYS),
+        format_func=lambda key: defaults.UNIVERSE_LABELS[key])
+    noun = defaults.UNIVERSE_NOUNS[universe_key]
+    bundle_root = _bundle_root(universe_key)
     window = st.sidebar.selectbox("Time frame", list(defaults.RRG_WINDOWS), index=1)
     show_trails = st.sidebar.checkbox("Show rotation trails", value=True)
 
@@ -218,9 +236,9 @@ def main():
         code_version = ""
         st.sidebar.caption("Data updates daily after market close (IST).")
         try:
-            generated_at = publish_store.read_manifest(PUBLISH_DIR)["generated_at"]
-            _validate_published(generated_at)
-            snap = _scan_published(generated_at)
+            generated_at = publish_store.read_manifest(bundle_root)["generated_at"]
+            _validate_published(universe_key, generated_at)
+            snap = _scan_published(universe_key, generated_at)
         except FileNotFoundError:
             st.error("No published data yet — run scripts/publish.py and push.")
             return
@@ -231,14 +249,14 @@ def main():
             st.caption("Fix: re-run `scripts/publish.py` on the machine that "
                        "builds the bundle, then commit and push.")
             return
-        trails = (_trails_published(window, generated_at)
+        trails = (_trails_published(universe_key, window, generated_at)
                   if show_trails else None)
     else:
         refresh = st.sidebar.button("Refresh data")
         include_delivery = st.sidebar.checkbox("Include delivery %", value=True)
         code_version = _code_version()
         snap, trails = _local_sector_view(
-            window, code_version, refresh, show_trails)
+            universe_key, window, code_version, refresh, show_trails)
 
     caption, degraded = freshness(snap)
     st.markdown(theme.page_css(degraded), unsafe_allow_html=True)
@@ -246,8 +264,8 @@ def main():
                                    help=C.RAW_TOGGLE_HELP)
 
     st.markdown(
-        f"<div class='cockpit-header'><h1>Nifty Sector Rotation</h1>"
-        f"<p class='cockpit-sub'>Which part of the market is winning, "
+        f"<div class='cockpit-header'><h1>Nifty {noun.title()} Rotation</h1>"
+        f"<p class='cockpit-sub'>Which {noun} is winning, "
         f"and what is turning</p>"
         f"<p class='cockpit-freshness{' stale' if degraded else ''}'>"
         f"{caption}</p></div>", unsafe_allow_html=True)
@@ -263,7 +281,7 @@ def main():
     # look, and the stock list directly under it answers "so what do I buy" —
     # same question, one level down. Nothing goes between them.
     keys = list(snap.index)                       # already sorted strongest-first
-    st.subheader(C.MAP_HEADING)
+    st.subheader(C.for_noun(C.MAP_HEADING, noun))
     st.caption(C.MAP_BLURB)
 
     # One control for the whole section. There used to be two sector dropdowns
@@ -272,22 +290,24 @@ def main():
     # one nothing visible to do. This picks the sector once: it grows on the
     # map, brightens its trail, and fills the table below.
     labels = {C.sector_name(k): k for k in keys}
-    picked = (st.selectbox(C.FOCUS_LABEL, list(labels), key="focus",
-                           help=C.FOCUS_HELP) if labels else None)
+    picked = (st.selectbox(C.for_noun(C.FOCUS_LABEL, noun), list(labels),
+                           key=f"focus_{universe_key}",
+                           help=C.for_noun(C.FOCUS_HELP, noun))
+              if labels else None)
     sector = labels.get(picked) if picked else None
     highlight = sector
     st.plotly_chart(
         rrg_chart.rrg_figure(snap, window, trails=trails, highlight=highlight),
-        use_container_width=True)
+        width="stretch")
     _render_legend()
 
     st.divider()
     st.subheader(C.DRILL_HEADING.format(sector=picked) if picked
-                 else C.DRILL_HEADING.format(sector="this sector"))
-    st.caption(C.DRILL_BLURB)
+                 else C.DRILL_HEADING.format(sector=f"this {noun}"))
+    st.caption(C.for_noun(C.DRILL_BLURB, noun))
     if sector:
         if deployed:
-            scored = _drill_published(sector, generated_at)
+            scored = _drill_published(universe_key, sector, generated_at)
         elif refresh:
             try:
                 scored = pipeline.sector_drill(
@@ -303,7 +323,7 @@ def main():
             if deployed:
                 try:
                     reason = publish_store.read_manifest(
-                        PUBLISH_DIR).get("unavailable", {}).get(sector, "")
+                        bundle_root).get("unavailable", {}).get(sector, "")
                 except Exception:                       # noqa: BLE001
                     reason = ""
             if reason:
@@ -314,37 +334,42 @@ def main():
                 st.info(f"{picked}: nothing to rank — no history, or no "
                         f"constituent cleared the liquidity filter.")
         else:
-            stock_frame = tables.stock_table(scored, raw=show_raw)
+            stock_frame = tables.stock_table(
+                scored, raw=show_raw, index_noun=noun)
             st.dataframe(stock_frame,
-                         column_config=tables.stock_column_config(stock_frame),
-                         use_container_width=True)
+                         column_config=tables.stock_column_config(
+                             stock_frame, index_noun=noun),
+                         width="stretch")
 
-    with st.expander("Every sector, in a table"):
-        frame, config = tables.sector_table(snap, window)
-        st.dataframe(frame, column_config=config, use_container_width=True)
+    with st.expander(f"Every {noun}, in a table"):
+        frame, config = tables.sector_table(
+            snap, window, index_label=noun.title())
+        st.dataframe(frame, column_config=config, width="stretch")
 
     st.divider()
-    st.subheader(C.GROWTH_HEADING)
-    st.caption(C.GROWTH_BLURB)
-    excess, bench_ret = (_growth_published(generated_at) if deployed
-                         else _growth(code_version))
+    st.subheader(C.for_noun(C.GROWTH_HEADING, noun))
+    st.caption(C.for_noun(C.GROWTH_BLURB, noun))
+    excess, bench_ret = (_growth_published(universe_key, generated_at)
+                         if deployed else _growth(universe_key, code_version))
     if excess.empty:
         st.info("Not enough history yet for the growth view.")
     else:
         # Context, like the strip itself: if the leaders are missing the table
         # loses a column, not its meaning.
         try:
-            leaders, leaders_horizon = (_leaders_published(generated_at)
-                                        if deployed else _leaders(code_version))
+            leaders, leaders_horizon = (
+                _leaders_published(universe_key, generated_at)
+                if deployed else _leaders(universe_key, code_version))
         except Exception as exc:                     # noqa: BLE001
             print(f"warning: leaders column unavailable: {exc}")
             leaders, leaders_horizon = {}, ""
-        frame = growth_view.growth_table(excess, leaders=leaders,
-                                         leaders_horizon=leaders_horizon)
+        frame = growth_view.growth_table(
+            excess, leaders=leaders, leaders_horizon=leaders_horizon,
+            index_label=noun.title())
         st.dataframe(
             growth_view.style_growth(frame),
             column_config=growth_view.growth_column_config(frame, leaders_horizon),
-            use_container_width=True)
+            width="stretch")
         market_line = growth_view.market_caption(bench_ret)
         if market_line:
             st.caption(market_line)
